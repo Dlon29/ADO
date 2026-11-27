@@ -1,1071 +1,1893 @@
-CREATE PROCEDURE [dbo].[p_GetData_BulkLoanAvailability]
-(
-	@BussDate			DATETIME,	-- BatchDate
-	@BucketSecType		CHAR(2), -- 'EQ' or 'FI'
-	@BrkNbr				VARCHAR(6),
-	@TriPartyGrpID		INT,
-	@CollSchedID		INT,
-	@FinderNbr			VARCHAR(6),
-	@FinderAvailOnly	BIT = 0,
-	@LowDivRate			BIT = 0, -- need to include logic for this parameter
-	@BasketWeighting	VARCHAR(2) = '', -- need to include logic for this parameter
-	@SecCode			VARCHAR(12) = '',
-	@CollCCYCode		VARCHAR(3) = '', -- need to include logic for this parameter
-	@xmlCountrySelected	VARCHAR(MAX) = '',
-	@xmlSecIDList		VARCHAR(MAX) = ''
-)
+CREATE PROCEDURE [dbo].[p_GetCashMovementDashboard_Euroclear]  
+(  
+	@AsOfDate DATETIME,
+	@Currency VARCHAR(5) = 'EUR'
+)  
 AS  
-BEGIN   
+BEGIN  
+   
+ SET NOCOUNT ON  
+   
+ DECLARE @SystemDate DATETIME  
+ DECLARE @PAIROFF_CATEGORY AS VARCHAR(10)  
+ DECLARE @RET_CATEGORY AS VARCHAR(10)  
+ DECLARE @NEW_CATEGORY AS VARCHAR(10)  
+ DECLARE @NEW_OR_RET   AS VARCHAR(20)  
+  
+ DECLARE @TRIPARTY_REPO_TRADETYPE AS VARCHAR(20)
+ DECLARE @SECURITIES_LEND_TRADETYPE AS VARCHAR(50)  
+ DECLARE @BILATERAL_REPO_TRADETYPE AS VARCHAR(20)    
+ DECLARE @EURO_DEPOIND AS VARCHAR(20) 
+ DECLARE @G1_STATUS_SETTLED AS VARCHAR(20)  
+  
+ DECLARE @CM_SECTION_DOMAINLOOKUP_ID AS INT  
+ DECLARE @CUSTOMER_REPO_PAYMENT_SECTIONID AS INT  
+ DECLARE @CUSTOMER_CP_PAIROFF_SECTIONID AS INT  
+ DECLARE @INTERNAL_REPO_SECTIONID AS INT    
+ DECLARE @EURO_SETTLEMENT_SECTIONID AS INT 
+ DECLARE @EUROCLEAR_TRIPARTY_SECLEND_SECTIONID AS INT 
+ DECLARE @FAILS_SECTIONID AS INT  
+ DECLARE @RECONCILIATION_SECTIONID AS INT 
+ DECLARE @INTERNAL_REPO_SECTION_DATAID AS INT
+  
+ DECLARE @NEW_RET_SUFFIX AS VARCHAR(20)  
+ DECLARE @PAIR_OFF_SUFFIX AS VARCHAR(20)  
+ DECLARE @NET_SUFFIX AS VARCHAR(20)
+ DECLARE @INTERNAL_REPO_DUE_TO_DEUTSCHE AS VARCHAR(50)  
+ DECLARE @INTERNAL_REPO_DUE_TO_EUROCLEAR AS VARCHAR(50)  
+  
+ DECLARE @NO_ACTIVITY AS VARCHAR(20)
+ DECLARE @NO_ACTIVITY_EURO_DEPOIND AS VARCHAR(20)
+ 
+ DECLARE @RECON_LENDING_ACCOUNT AS VARCHAR(50)  
+ DECLARE @RECON_FAIL AS VARCHAR(50)  
+  
+ DECLARE @DUE_TO_LENDING AS VARCHAR(50)  
+ DECLARE @DUE_TO_CUSTODY AS VARCHAR(50)  
+ DECLARE @G1_STATUS_FAILED AS VARCHAR(10)  
+ DECLARE @LENDING_ACCOUNT AS VARCHAR(20)  
+ DECLARE @CUSTODY_ACCOUNT AS VARCHAR(20) 
+ DECLARE @CASH_WIRE_CODE_LENDING AS VARCHAR(10)  
+ DECLARE @CASH_WIRE_CODE_CUSTODY AS VARCHAR(10)   
+ DECLARE @RECIPIENT_NAME_LENDING AS VARCHAR(50)  
+ DECLARE @RECIPIENT_NAME_CUSTODY AS VARCHAR(50)
+ DECLARE @G1_STATUS_CANCELLED AS VARCHAR(50)  
+ DECLARE @EUROCLEAR_TRIPARTY_GRPDESC AS VARCHAR(20)
+ DECLARE @IS_SKIP_NET_PAIROFF_ACCTGRPID AS VARCHAR(MAX)  
+ DECLARE @EXCLUDE_EUR_CCY AS VARCHAR(3)
+   
+ DECLARE @NYB_TRIPARTY_REPO_ACCTGRPID AS INT   
+ DECLARE @NYB_TRIPARTY_REPO_FINDER AS VARCHAR(6)   
+ DECLARE @ReferenceDate AS DATETIME  
+ DECLARE @REPO_TYPE VARCHAR(10) = '%REPO%'
+ DECLARE @ACTIVEREPO_TYPE VARCHAR(10) = 'A'  
+ DECLARE @PairOff AS CHAR(2)  
+ DECLARE @Turnaround AS CHAR(2)  
+ DECLARE @EUROCLEAR_TRIPARTY_SECTION_VAL AS VARCHAR(50) 
+ DECLARE @EUROCLEAR_IDENTIFIER INT = 2
+ DECLARE @EUROCLEAR_TRIPARTY_GROUP_ID INT = 3 
+ DECLARE @SETTLEMENTLOCATION_EUROCLEAR INT = 3
+  
+ SET @PAIROFF_CATEGORY  = 'P/o'  
+ SET @RET_CATEGORY  = 'RET'  
+ SET @NEW_CATEGORY  = 'NEW'  
+ SET @NEW_OR_RET = @NEW_CATEGORY + '/' + @RET_CATEGORY  
+ 
+ SET @TRIPARTY_REPO_TRADETYPE  = 'Triparty Repo'  
+ SET @BILATERAL_REPO_TRADETYPE  = 'Bilateral Repo' 
+ SET @SECURITIES_LEND_TRADETYPE  = 'Securities Lending' 
+ SET @EURO_DEPOIND  = 'EURO'  
+ SET @G1_STATUS_SETTLED = 'Settled'  
+ SET @G1_STATUS_FAILED = 'Failed'
+ SET @NEW_RET_SUFFIX = ' -  New/Ret'  
+ SET @PAIR_OFF_SUFFIX = 'Pair-Off'  
+ SET @NET_SUFFIX =' - Net'   
+ SET @CUSTOMER_REPO_PAYMENT_SECTIONID = 101    
+ SET @INTERNAL_REPO_SECTIONID = 102    
+ SET @CUSTOMER_CP_PAIROFF_SECTIONID = 103     
+ SET @EURO_SETTLEMENT_SECTIONID = 104
+ SET @EUROCLEAR_TRIPARTY_SECLEND_SECTIONID = 109    
+ SET @FAILS_SECTIONID = 111    
+ SET @RECONCILIATION_SECTIONID = 112  
+ SET @INTERNAL_REPO_DUE_TO_DEUTSCHE ='Due to Deutsche Bank A/C'
+ SET @INTERNAL_REPO_DUE_TO_EUROCLEAR ='Due to Euroclear A/C'
+ SET @INTERNAL_REPO_SECTION_DATAID = 200	--Dummy Section Data ID
+  
+ SET @RECON_LENDING_ACCOUNT = 'Euroclear Account'  
+ SET @RECON_FAIL = 'Fail'  
+ SET @NO_ACTIVITY = 'NO ACTIVITY'  
+ SET @NO_ACTIVITY_EURO_DEPOIND = 'EUR'
+ SET @DUE_TO_LENDING = 'DUE_TO_LENDING'  
+ SET @DUE_TO_CUSTODY = 'DUE_TO_CUSTODY'  
+ SET @CASH_WIRE_CODE_LENDING = 'LENDING'  
+ SET @CASH_WIRE_CODE_CUSTODY = 'CUSTODY'   
+ SET @RECIPIENT_NAME_LENDING = 'SMTB USA LENDING ACCOUNT'  
+ SET @RECIPIENT_NAME_CUSTODY = 'SMTB USA CUSTODY ACCOUNT'
+ SET @G1_STATUS_CANCELLED = 'Cancelled'  
+ SET @PairOff = 'PO'  
+ SET @Turnaround = 'TA'  
+  
+ DECLARE @EuroclearDepots AS VARCHAR (MAX)      
+ SELECT @EuroclearDepots = dbo.f_GetDomainLookupValue('EUROCLEAR_DEPOTS', 'EUROCLEAR_DEPOTS_LIST') 
+      
+ SELECT ClearAgentNbr = Parameter         
+ INTO #TMP_EURO_CLEARING_AGENT        
+ FROM dbo.f_ParseParameters( @EuroclearDepots )   
+  
+ SELECT @CM_SECTION_DOMAINLOOKUP_ID = DomainLookupID   
+ FROM dbo.DomainLookUpID   
+ WHERE LookUpCode = 'EuroclearCashMovementSections'
+  
+ SELECT @LENDING_ACCOUNT = dbo.f_GetDomainLookupValue('CashMovement', 'Lending Account')   
+ SELECT @CUSTODY_ACCOUNT = dbo.f_GetDomainLookupValue('CashMovement', 'Custody Account') 
+ SELECT @EUROCLEAR_TRIPARTY_GRPDESC = dbo.f_GetDomainLookupValue('EuroclearCashMovement', 'EUROCLEAR_TRIPARTY_GRPDESC')  
+ SELECT @IS_SKIP_NET_PAIROFF_ACCTGRPID = dbo.f_GetDomainLookupValue('CashMovement', 'SkipNettingPairOffAcctGrpIDs')   
+ SELECT @EXCLUDE_EUR_CCY = dbo.f_GetDomainLookupValue('EuroclearCashMovement', 'EXCLUDE_EUR_CCY')
+ SELECT @NYB_TRIPARTY_REPO_ACCTGRPID = CONVERT(INT,dbo.f_GetDomainLookupValue('TRIPARTY_REPO_NYB', 'DefaultAcctGrpID'))   
+ SELECT @NYB_TRIPARTY_REPO_FINDER = dbo.f_GetDomainLookupValue('TRIPARTY_REPO_NYB', 'FinderNbr')   
+ SELECT @EUROCLEAR_TRIPARTY_SECTION_VAL = dbo.f_GetDomainLookupValue('EuroclearCashMovementSections', '109')     
 
-	SET NOCOUNT ON
-	
-	DECLARE 
-		@USPercent				DECIMAL(5,4),
-		@LndPercent				DECIMAL(5,4),
-		@PrevBizDay				DATETIME,
-		@PrevOfPrevBizDay		DATETIME,
-		@LoanType				CHAR(1),
-		@hdocSecId				INT ,
-		@hdocCountry			INT,
-		@ErrorRowSeq INT,
-		@Maturity_Days INT
+ SELECT   
+  @SystemDate = SC_TRAN_DATE_YMD  
+ FROM   
+  GLOBALONE.DBO.SYSTEM   
+   
+ SET @ReferenceDate = CASE WHEN ( @AsOfDate > @SystemDate ) THEN @SystemDate   
+         ELSE @AsOfDate   
+         END     
+  
+ IF OBJECT_ID('tempdb..#TMP_SKIPNETPAIROFF') IS NULL   
+ BEGIN  
+  SELECT   
+   Qualifier as AcctGrp,   
+   QualifierCode as ProductId,  
+   AGPPM.PrincipalShortName  
+  INTO   
+   #TMP_SKIPNETPAIROFF  
+  FROM   
+   dbo.f_SplitToTableColumnWise(@IS_SKIP_NET_PAIROFF_ACCTGRPID, ',', '|') AS SPLITFUNC  
+  INNER JOIN  MOBETTER.DBO.AccountGroupProductPrincipalMapping AGPPM  
+   ON AGPPM.AcctGrpID = SPLITFUNC.Qualifier  
+   AND AGPPM.ProductID = SPLITFUNC.QualifierCode  
+  WHERE   
+   ( @AsOfDate BETWEEN AGPPM.EffectiveDateBegin AND AGPPM.EffectiveDateEnd )  
+ END  
+   
+ /*-------------------------------Insert Table Schema into temp table #TMP_MASTER_ACTIVITY -----------------------------------------------------------------------------*/  
+ IF OBJECT_ID('tempdb..#TMP_MASTER_ACTIVITY') IS NULL   
+ BEGIN  
+  SELECT *   
+  INTO   
+   #TMP_MASTER_ACTIVITY  
+  FROM   
+   LAVA.dbo.f_CreateMasterActivitySchema()  
+ END  
+  
+ /*-------------------------------Insert data into  #TMP_MASTER_ACTIVITY -----------------------------------------------------------------------------*/  
+ EXEC p_GetMasterActivity @BatchRunDate = @AsOfDate   
 
-	CREATE TABLE #TempSecurity
-	(
-		SecID 				INT, 
-		CUSIP				VARCHAR(9),
-		SEDOL				VARCHAR(7),
-		ISIN				VARCHAR(12),
-		SecCode				VARCHAR(12),
-		DateEx				DATETIME,
-		RecordDate			DATETIME,
-		DivRate				DECIMAL(15,8),
-		SecurityDesc1		VARCHAR(40),
-		SecurityDesc2		VARCHAR(40),
-		ISOCountry			VARCHAR(100),
-		TickSymb			VARCHAR(12),
-		CcyCode				VARCHAR(3),
-		CountryName			VARCHAR(100),
-		BucketSecType		VARCHAR(5),
-		MaturityDate		VARCHAR(10)
-	)
+ -- P18889 : Apply logic on #TMP_MASTER_ACTIVITY tables to filter based on settlement locations.
 
-	DECLARE @PositionDetails TABLE 
-	(
-		SecID 				INT, 
-		CUSIP				VARCHAR(9),
-		SEDOL				VARCHAR(7),
-		ISIN				VARCHAR(12),
-		SecCode				VARCHAR(12),
-		BucketSecType		VARCHAR(5),
-		AcctNbr				VARCHAR(12),
-		DateEX				DATETIME,
-		RecordDate			DATETIME,
-		DivRate				DECIMAL(15,8),
-		SecurityDesc1		VARCHAR(40),
-		SecurityDesc2		VARCHAR(40),
-		ISOCountry			VARCHAR(100),
-		TickSymb			VARCHAR(12),
-		CcyCode				VARCHAR(3),
-		UnitsTotal 			BIGINT, --Units available
---		UnitsLendable 		BIGINT,
-		UnitsTraderLendable	BIGINT, --Units available to lend after deducting loans
-		UnitsBrokerLendable	BIGINT, --Units available to lend after availability restrictions and after deducting loans		
-		Security_Maturity_Date	VARCHAR(10)
-	)
+	 DELETE TMA FROM #TMP_MASTER_ACTIVITY TMA      
+	 LEFT JOIN (SELECT DISTINCT Depot,SettlementLocationID,SL.Value as SettlementLocation,SL.Geography  --P18889 : Checking Settlement Location for the Depo      
+						 FROM LAVA.dbo.DepoSettlementLocationMapping DSLM       
+						 LEFT JOIN LAVA.dbo.f_GetSettlementLocations() SL       
+							ON DSLM.SettlementLocationID = SL.ID      
+						 WHERE DSLM.IsDeleted = 0) SL      
+				 ON TMA.DepoInd=SL.Depot      
+				--P18889 : Join with Lava currency Setup to check if the Currency and SL is mapped      
+					LEFT JOIN LAVA.dbo.RepoCurrencySetup RCS -- Roshan : Checking Settlement Location to Currency Mapping      
+						ON RCS.SettlementLocationID = SL.SettlementLocationID AND RCS.CCYCode = TMA.CollCCYCode AND RCS.IsDeleted = 0      
+	 WHERE SL.Depot NOT IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT) --Removing Non-Euroclear 
+			OR RCS.CCYCode IS NULL -- Check mapping with Repo Currency Setup   	  			
 
-	DECLARE @USVsLndAvailability TABLE 
-	(
-		SecID							INT,
-		CUSIP							VARCHAR(9),
-		SEDOL							VARCHAR(7),
-		ISIN							VARCHAR(12),
-		SecCode							VARCHAR(12),
-		BucketSecType					VARCHAR(5),
-		DateEX							DATETIME,
-		RecordDate						DATETIME,
-		DivRate							DECIMAL(15,8),
-		SecurityDesc1					VARCHAR(40),
-		SecurityDesc2					VARCHAR(40),
-		ISOCountry						VARCHAR(100),
-		TickSymb						VARCHAR(12),
-		CcyCode							VARCHAR(3),
-		PriceBaseCurrency				DECIMAL (15,8),
-		Price							DECIMAL (15,8),
-		FxRate							DECIMAL (19,8)	DEFAULT 1, --FXRate is defaulted for 1 to avoid divide by zero error for securities w/o price
-		TotalHolding					BIGINT,
-		USOnLoan						BIGINT,
-		LdnOnLoan						BIGINT,
-		TotalOnLoan						BIGINT,
-		USTraderLendable				BIGINT,	--Units available to lend for US before availability restrictions and after deducting loans
-		LdnTraderLendable				BIGINT, --Units available to lend for London before availability restrictions and after deducting loans
-		TotalTraderLendable				BIGINT, --Total Units available to lend before availability restrictions and after deducting loans
-		TotalTraderLendableAfterAllRest	BIGINT, --Total Units available to lend after all other restrictions and after deducting loans
-		UnitsAvailToLend				BIGINT,	--Total Units available to lend to (US or London)after deducting loans and considering Finder restriction flag
-		USBrokerLendable				BIGINT, --Units available to lend for US after availability restrictions and after deducting loans
-		LdnBrokerLendable				BIGINT, --Units available to lend for London after availability restrictions and after deducting loans
-		TotalBrokerLendable				BIGINT, --Total Units available to lend after availability restrictions and after deducting loans
-		TotalBrokerLendableAfterAllRest	BIGINT, --Total Units available to lend after availability and all other restrictions and after deducting loans
-		UnitsAvailToLendRest			BIGINT,	--Total Units available to lend to (US or London)after availability restrictions and after deducting loans and considering Finder restriction flag
-		Is_DedicatedMarginCollateral_FISecurity INT DEFAULT 0,
-		Is_FISecurity_Matured INT DEFAULT 0,
-		Security_Maturity_Date	VARCHAR(10),
-		Default_Open_TPUID		VARCHAR(20),
-		Default_Term_TPUID		VARCHAR(20), 
-		IsPrepay				BIT 
-	)	
-
-	Declare @LoanDetails table 
-	(
-		SecID 				INT, 
-		CUSIP				VARCHAR(9),
-		SEDOL				VARCHAR(7),
-		ISIN				VARCHAR(12),
-		RecordDate			DATETIME,
-		SecurityDesc1		VARCHAR(40),
-		SecurityDesc2		VARCHAR(40),
-		ISOCountry			VARCHAR(100),
-		TxnRefNbr			VARCHAR(10), 
-		AcctNbr				VARCHAR(12),		
-		FaceAmount 			BIGINT,
-		IsLnd 				BIT, 
-		IsPendingLoan		BIT
-	)
-
-
-	CREATE TABLE #PendingTbl
-	(
-		TOE					VARCHAR(3),
-		RecordTypeID		INT,
-		Source				VARCHAR(20),
-		TxnRefNbrNew		INT,
-		StatusID			SMALLINT,
-		AcctNbr				VARCHAR(12),
-		AcctID				INT,
-		isIndemnified		BIT,
---		isFITokyoRepo		BIT,
-		isFITokyoSecLend	BIT,
-		IsFISTBUSA			BIT,
-		AcctLendGrpID		INT,
-		WLDepository		VARCHAR(12),
-		SecID				INT,
-		BucketSecType		CHAR(2),
-		ISOCountry			CHAR(2),
-		BrkID				INT,
-		BrkNbr				VARCHAR(6),
-		BrkCrGrpID			INT,
-		CollCcyCode			VARCHAR(3),
-		FaceAmount			BIGINT,
-		TradePrice			DECIMAL(14,7),
-		Principal			BIGINT,
-		CollCCYtoUSDExchRate DECIMAL(13,6),	
-		PrincipalUSD		BIGINT,
-		FinderNbr			VARCHAR(6),
-		LoanType			CHAR(1),
---		isTermRepo			BIT,
-		TriPartyGrpID		INT,
-		CollSchedID			INT,
-		LoanCategory		VARCHAR(2),
-		RepoSecurityTypeID	INT
-	)
-
-
-	DECLARE @DomainLookupDefaultPrepayMTMNewLoan AS VARCHAR(100) 
-	DECLARE @DomainLookupDefaultPrepayMTMLoanCountryException AS VARCHAR(100) 
-
-	
-	--======================================================================================================================================================================================================
-	--Read Default Prepay Indicator Setup from Domain Lookup 
-	--======================================================================================================================================================================================================
-	SET @DomainLookupDefaultPrepayMTMNewLoan = LAVA.DBO.f_GetDomainLookupValue('DEFAULT_PREPAY_INDICATOR_SETUP','MTMNEWLOAN')
-	SET @DomainLookupDefaultPrepayMTMLoanCountryException = LAVA.DBO.f_GetDomainLookupValue('DEFAULT_PREPAY_INDICATOR_SETUP','MTMLOANCOUNTRYEXCEPTION')
-
-	SELECT Parameter AS SettlementDay
-	INTO #TMP_DEFPREPAY_MTM_NEW_LOANS 
-	FROM LAVA.DBO.f_ParseParameters(@DomainLookupDefaultPrepayMTMNewLoan)
-	
-	SELECT Parameter AS SettlementDay
-	INTO #TMP_DEFPREPAY_MTM_LNCTRY
-	FROM LAVA.DBO.f_ParseParameters(@DomainLookupDefaultPrepayMTMLoanCountryException)
-	--======================================================================================================================================================================================================
-
-
-	SET @ErrorRowSeq = 1
-	SET @Maturity_Days = 30
-
-	/** Get Previous business date for AsOfDate**/
-	SELECT @PrevBizDay = dbo.f_GetPrevBizDay (@BussDate)	
-
-	/** Get Previous business date of previous business date **/
-	SELECT @PrevOfPrevBizDay = dbo.f_GetPrevBizDay (@PrevBizDay)	
-
-	-- CONVERT ADRs Securities as US Securities
-	INSERT INTO #TempSecurity
-	(
-		SecID, 
-		CUSIP,
-		SEDOL,
-		ISIN,
-		SecCode,
-		DateEx,
-		RecordDate,
-		DivRate,
-		SecurityDesc1,
-		SecurityDesc2,
-		ISOCountry,
-		TickSymb,
-		CcyCode,
-		CountryName,
-		BucketSecType,
-		MaturityDate
-	)
-	SELECT DISTINCT
-		Sec.SecID,
-		Sec.CUSIP,
-		Sec.SEDOL,
-		Sec.ISIN,
-		Sec.SecCode,
-		NULL DateEx,		
-		SecRecDate.MaxRecordDate,--CONVERT(VARCHAR(10),SecRecDate.MaxRecordDate,101),
-		NULL DivRate,
-		Sec.SecurityDesc1,
-		Sec.SecurityDesc2,
-		CASE Sec.SecCategoryID  WHEN 3005 THEN 'US' ELSE Sec.ISOCountry END ISOCountry,
-		RTRIM(LEFT(Sec.TickSymb, 5)) AS TickSymb,
-		Sec.CcyCode,
-		CASE Sec.SecCategoryID  WHEN 3005 THEN 'United States' ELSE Sec.CountryName END CountryName,
-		Sec.BucketSecurityType,
-		MaturityDate =  ISNULL(convert(varchar(10),Sec.MaturityDate,101),'N/A')
-	FROM 
-		REFERENCE.dbo.Security Sec
-	LEFT JOIN
-	(
-		SELECT 
-			SecID,MAX(CASE DateRecord WHEN '12/31/9999' THEN NULL ELSE DateRecord END) MaxRecordDate 
-		FROM 
-			REFERENCE.dbo.CaHist 
-		GROUP BY 
-			secid
-	)SecRecDate
-	ON
-		Sec.SecID = SecRecDate.SecID
-	INNER JOIN
-		dbo.LendingPosition Loan
-	ON
-		Loan.AsOfDate = @BussDate AND
-		Loan.SecID	= Sec.SecID AND
-		Sec.BucketSecurityType = @BucketSecType AND			
-		(
-			ISNULL(@SecCode,'') = '' OR
-			(	Sec.SecCode = @SecCode OR
-	 			Sec.Isin = @SecCode OR
-	 			Sec.Sedol = @SecCode OR
-	 			Sec.Cusip = @SecCode OR
-				RTRIM(LEFT(Sec.TickSymb, 5)) = @SecCode
-			) 
-		)
-
-
-	--Retain data only for selected countries
-	IF (@xmlCountrySelected IS NOT NULL AND @xmlCountrySelected != '')
+ /*-------------------------------Insert Table Schema into temp table #TMP_OPERATION_SHEET -----------------------------------------------------------------------------*/
+	IF OBJECT_ID('tempdb..#TMP_OPERATION_SHEET') IS NULL 
 	BEGIN
-		DECLARE @TempCountryTable TABLE 
-		(
-			RowID		INT IDENTITY(1,1),
-			CountrySN	VARCHAR(2)
-		)
-
-		EXEC SP_XML_PREPAREDOCUMENT @hdocCountry OUTPUT, @xmlCountrySelected
-
-		INSERT INTO @TempCountryTable 
-		(
-			CountrySN
-		)
-		SELECT FieldName
+		SELECT * 
+		INTO 
+			#TMP_OPERATION_SHEET
 		FROM 
-			OPENXML(@hdocCountry, '/ROOT/record', 1)
-		WITH 
-		( 
-			FieldName		VARCHAR(2)
-		)
-
-		EXEC SP_XML_REMOVEDOCUMENT @hdocCountry	
-
-		DELETE FROM 
-			#TempSecurity
-		WHERE
-			ISOCountry
-		NOT IN
-			(SELECT CountrySN FROM @TempCountryTable)
-
-	END	
-
-	--Retain data only for selected securities
-	IF (@xmlSecIdList IS NOT NULL AND @xmlSecIdList != '')
-	BEGIN
-		DECLARE @TempSecIDTable TABLE 
-		(
-			RowID	INT IDENTITY(1,1),
-			SecID	INT
-		)
-
-		EXEC SP_XML_PREPAREDOCUMENT @hdocSecId OUTPUT, @xmlSecIdList
-
-		INSERT INTO @TempSecIDTable 
-		(
-			SecID
-		)
-		SELECT FieldName
-		FROM 
-			OPENXML(@hdocSecId, '/ROOT/record', 1)
-		WITH 
-		( 
-			FieldName			INT
-		)
-
-		EXEC SP_XML_REMOVEDOCUMENT @hdocSecId	
-
-		DELETE FROM 
-			#TempSecurity 
-		WHERE 
-			SecID 
-		NOT IN 
-			(SELECT SecID FROM @TempSecIDTable)
-			
-
-	END
-	
-	-- Update Ex Date and Div Rate for max (Record Date)
-	UPDATE 
-		#TempSecurity
-	SET 
-		DateEX = CaHist.DateEX,
-		DivRate = CaHist.PaymentRate
-	FROM
-		#TempSecurity Sec
-	INNER JOIN
-		REFERENCE.dbo.CaHist
-	ON
-		Sec.SecID = CaHist.SecID AND
-		Sec.RecordDate = CaHist.DateRecord
-
-	-- Get Position Details
-	INSERT @PositionDetails
-	(
-		SecID, 
-		CUSIP,
-		SEDOL,
-		ISIN,
-		SecCode,
-		BucketSecType,
-		AcctNbr,
-		DateEX,
-		RecordDate,
-		DivRate,
-		SecurityDesc1,
-		SecurityDesc2,
-		ISOCountry,
-		TickSymb,
-		CcyCode,
-		UnitsTotal,
---		UnitsLendable,
-		UnitsTraderLendable,
-		UnitsBrokerLendable,		
-		Security_Maturity_Date
-	)
-	SELECT
-		Sec.SecID,
-		Sec.CUSIP,
-		Sec.SEDOL,
-		Sec.ISIN,
-		Sec.SecCode,
-		Sec.BucketSecType,
-		LP.AcctNbr,
-		Sec.DateEX,
-		Sec.RecordDate,
-		Sec.DivRate,
-		Sec.SecurityDesc1,
-		Sec.SecurityDesc2,
-		Sec.ISOCountry + ' (' + Sec.CountryName + ')' ISOCountry,
-		TickSymb,
-		Sec.CcyCode,
-		UnitsTotal 	= ISNULL(LP.UnitsAvailableProcessed, 0),
---		UnitsLendable 	= ISNULL(LP.UnitsLendableProcessed, LP.UnitsLendableRestricted),
-		UnitsTraderLendable = ISNULL (LP.UnitsLendableProcessed, 0),
-		UnitsBrokerLendable = ISNULL (LP.UnitsLendableRestricted, ISNULL(LP.UnitsLendableProcessed, 0)),
-		Sec.MaturityDate
-	FROM 
-		#TempSecurity Sec
-	INNER JOIN
-		dbo.LendingPosition LP
-	ON
-		LP.AsOfDate = @BussDate AND
-		LP.SecID	= Sec.SecID
-	
---SELECT * FROM @PositionDetails
-
-	--We are substracting 1 unit to leave it in inbox for Corporate Actions for EQ
-	UPDATE
-		@PositionDetails
-	SET
-		UnitsTraderLendable = UnitsTraderLendable - 1
-	WHERE
-		BucketSecType IN ('EQ','RI')
-	
-	-- Assign Broker Lendable qty to Trader Lendable qty for Accounts which are present in 'AcctClientRestriction' Table
-	UPDATE
-		@PositionDetails
-	SET
-		UnitsTraderLendable = UnitsBrokerLendable
-	WHERE
-		AcctNbr IN (
-					SELECT 
-						AcctNbr 
-					FROM 
-						AcctClientRestriction 
-					WHERE ISNULL(IsDeleted,0) = 0 AND GETDATE() BETWEEN EffectiveDateBegin AND EffectiveDateEnd
-				)
-	
-	-- Get Loan Details
-	INSERT @LoanDetails
-	(
-		SecID, 
-		CUSIP,
-		SEDOL,
-		ISIN,
-		RecordDate,
-		SecurityDesc1,
-		SecurityDesc2,
-		ISOCountry,
-		TxnRefNbr,
-		AcctNbr,
-		FaceAmount,
-		IsLnd
-		--IsPendingLoan
-	)
-	SELECT 
-		Sec.SecID, 
-		Sec.CUSIP,
-		Sec.SEDOL,
-		Sec.ISIN,
-		Sec.RecordDate,
-		Sec.SecurityDesc1,
-		Sec.SecurityDesc2,
-		Sec.ISOCountry + ' (' + Sec.CountryName + ')' ISOCountry,
-		TxnRefNbr = CONVERT(VARCHAR, G1Loan.TxnRefNbr),
-		G1Loan.AcctNbr,
-		G1Loan.FaceAmount,
-		IsLnd = CASE G1Loan.FinderNbr WHEN '000LDN' THEN 1 ELSE 0 END
-		--IsPendingLoan = 0
-	FROM 
-		#TempSecurity Sec	
-	INNER JOIN 
-		GLOBALONE.dbo.Loan G1Loan
-	ON
-		G1Loan.SecID = Sec.SecID AND
-		G1Loan.IsStreetSide = 0 AND
-		G1Loan.TxnType = 'L'
-	UNION -- join FutureSettlement (manually entered loans)
-	SELECT
-		Sec.SecID, 
-		Sec.CUSIP,
-		Sec.SEDOL,
-		Sec.ISIN,
-		Sec.RecordDate,
-		Sec.SecurityDesc1,
-		Sec.SecurityDesc2,
-		Sec.ISOCountry,
-		TxnRefNbr = 'N/A',
-		fs.AcctNbr,
-		fs.FaceAmount,
-		IsLnd = CASE fs.FinderNbr WHEN '000LDN' THEN 1 ELSE 0 END
-		--IsPendingLoan = 0
-	FROM
-		#TempSecurity Sec 
-	INNER JOIN 
-		MoBetter.dbo.FutureSettlementManualEntry fs	-- history data
-	ON
-		fs.LoanDate > @BussDate AND 
-		fs.SecId = Sec.SecId AND 
-		fs.IsReverseRepo = CONVERT(BIT, 0)
-
-
-	-- Populate #PendingTbl with pending loans from ETI table
-	EXEC dbo.p_GetData_PendingLoanDetails 'P'
-
-	IF @@ERROR <> 0
-	  RAISERROR ('Error raised in p_GetData_PendingLoanDetails', 16, 1)
-
-
-	--Apply pending logic on @PositionDetails
-	UPDATE 
-		@PositionDetails
-	SET
-		UnitsTraderLendable = UnitsTraderLendable - ISNULL(PT.FaceAmount, 0),
-		UnitsBrokerLendable = UnitsBrokerLendable - ISNULL(PT.FaceAmount, 0)
-	FROM
-		@PositionDetails PD
-	LEFT JOIN
-	(
-		SELECT
-			SecID, AcctNbr, FaceAmount = ISNULL(SUM(FaceAmount), 0)
-		FROM
-			#PendingTbl 
-		GROUP BY 
-			SecID, AcctNbr
-	) PT
-	ON
-		PD.SecID = PT.SecID AND
-		PD.AcctNbr = PT.AcctNbr
-
-
-	--For FI, US vs Ldn allocation doesn't matter as only US does FI loans
-	--So retain only those accounts in @PositionDetails for the selected collateral schedule
-	IF (@BucketSecType = 'FI')
-	BEGIN
-		--Delete based on Account COllateral Schedule
-		DELETE FROM 
-			@PositionDetails 
-		WHERE 
-			ACCTNBR NOT IN (
-								SELECT 
-									ACCTNBR 
-								FROM 
-									MoBetter.dbo.AcctCollTypeSchedule 
-								WHERE 
-									TriPartyGrpID = @TriPartyGrpID AND 
-									CollSchedID = @CollSchedID AND 
-									(@BussDate BETWEEN EffectiveDateBegin AND EffectiveDateEND) AND 
-									ISNULL(isDeleted, 0) = 0
-							)
+			LAVA.dbo.f_CreateOperationSheetSchema()
 	END
 
-	-- Get US and London Percent On loan
-	SELECT 
-		@USPercent = USPercent,
-		@LndPercent = LdnPercent 
-	FROM 
-		AvailabilityAllocationUSLondon 
-	WHERE 
-		BucketSecType = @BucketSecType AND 
-		(@BussDate BETWEEN EffectiveDateBegin AND EffectiveDateEND)
-
-		   
-	SELECT @LoanType = LoanType from MOBETTER.DBO.Broker 
-								where BrkNbr = @BrkNbr AND
-									(@BussDate BETWEEN EffectiveDateBegin AND EffectiveDateEND) AND 
-									ISNULL(isDeleted, 0) = 0
-
-	--Delete accounts based on Account Collateral Restriction
-	DELETE FROM 
-		@PositionDetails 
-	WHERE 
-		ACCTNBR IN (SELECT ACCTNBR FROM CtrAccountCollateralRestriction WHERE CollateralType = @LoanType)
-
-	--Delete based on Broker Account Restriction
-	DELETE FROM 
-		@PositionDetails 
-	WHERE 
-		ACCTNBR IN (SELECT ACCTNBR FROM CtrBrokerAccountRestriction WHERE BrkNbr = @BrkNbr)
-
-	--Delete based on Account COllateral Schedule
-	DELETE FROM 
-		@PositionDetails 
-	WHERE 
-		ACCTNBR NOT IN (
-							SELECT 
-								ACCTNBR 
-							FROM 
-								MoBetter.dbo.AcctCollTypeSchedule 
-							WHERE 
-								TriPartyGrpID = @TriPartyGrpID AND 
-								CollSchedID = @CollSchedID AND 
-								(@BussDate BETWEEN EffectiveDateBegin AND EffectiveDateEND) AND 
-								ISNULL(isDeleted, 0) = 0
-						)
+	/*-------------------------------Insert data into  #TMP_OPERATION_SHEET -----------------------------------------------------------------------------*/
+	EXEC p_GetoperationSheet @BatchRunDate=@AsOfDate, @Identifier = @EUROCLEAR_IDENTIFIER	
 	
-	INSERT INTO @USVsLndAvailability
+	-- P18889 : Apply logic on #TMP_OPERATION_SHEET tables to filter based on settlement locations.
+
+	 DELETE TOPS FROM #TMP_OPERATION_SHEET TOPS      
+	 LEFT JOIN (SELECT DISTINCT Depot,SettlementLocationID,SL.Value as SettlementLocation,SL.Geography  --P18889 : Checking Settlement Location for the Depo      
+						FROM LAVA.dbo.DepoSettlementLocationMapping DSLM       
+						LEFT JOIN LAVA.dbo.f_GetSettlementLocations() SL       
+						ON DSLM.SettlementLocationID = SL.ID      
+						WHERE DSLM.IsDeleted = 0) SL      
+				  ON TOPS.ClearAgentNbr=SL.Depot      
+				  --P18889 : Join with Lava currency Setup to check if the Currency and SL is mapped      
+					LEFT JOIN LAVA.dbo.RepoCurrencySetup RCS -- Roshan : Checking Settlement Location to Currency Mapping      
+						ON RCS.SettlementLocationID = SL.SettlementLocationID AND RCS.CCYCode = TOPS.CollCCYCode AND RCS.IsDeleted = 0      
+	 WHERE SL.Depot NOT IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT) --Removing Non-Euroclear 
+			OR RCS.CCYCode IS NULL -- Check mapping with Repo Currency Setup 
+    
+ /*-------------------------------Apply NBY Triparty Repo extended conditions -------------------------------------------------------------------------*/  
+  
+
+ SELECT DISTINCT TxnRefNbr, FinderNbr    
+ INTO #TMP_LN_FINDER   
+ FROM GLOBALONE.dbo.Loan   
+ WHERE (1=0)  
+   
+ IF ( @SystemDate = @ReferenceDate )   
+ BEGIN  
+  INSERT #TMP_LN_FINDER ( TxnRefNbr, FinderNbr )  
+  SELECT DISTINCT TxnRefNbr, FinderNbr    
+  FROM GLOBALONE.dbo.Loan   
+  WHERE ( @SystemDate = @ReferenceDate ) AND  
+     ( AsOfDate = @ReferenceDate )  
+ END  
+ ELSE   
+ BEGIN   
+  INSERT #TMP_LN_FINDER  ( TxnRefNbr, FinderNbr )  
+  SELECT TxnRefNbr, FinderNbr    
+  FROM MOBETTER.dbo.ProcessedLoanHist   
+  WHERE ( AsOfDate = @ReferenceDate )  
+ END  
+  
+ INSERT #TMP_LN_FINDER  ( TxnRefNbr, FinderNbr )  
+ SELECT TxnRefNbr, FinderNbr    
+ FROM MOBETTER.dbo.ProcessedLoanHist AS TPL   
+ WHERE ( AsOfDate = LAVA.dbo.f_GetPrevBizDay(@ReferenceDate) ) AND   
+ ( NOT EXISTS ( SELECT TxnRefNbr   
+       FROM #TMP_LN_FINDER AS TMP_LN   
+       WHERE TPL.TxnRefNbr = TMP_LN.TxnRefNbr ) )  
+  
+ UPDATE   
+  TMP_MA  
+ SET   
+  AcctGrpID = @NYB_TRIPARTY_REPO_ACCTGRPID,   
+  AcctGrpName = TACCTGRP.AcctGrpName  
+ FROM   
+  #TMP_MASTER_ACTIVITY AS TMP_MA  
+  INNER JOIN #TMP_LN_FINDER AS TMP_LN   
+  ON   
+   ( TMP_MA.TxnRefNbr = TMP_LN.TxnRefNbr )   
+    
+  INNER JOIN MOBETTER.DBO.ACCOUNT AS TACCT   
+  ON   
+     ( TMP_MA.AcctNbr = TACCT.AcctNbr )  AND   
+     ( @AsOfDate BETWEEN TACCT.EffectiveDateBegin AND TACCT.EffectiveDateEnd ) AND   
+     ( ISNULL(TACCT.IsDeleted,0) = 0 )    
+  INNER JOIN MOBETTER.DBO.ACCOUNTGROUP AS TACCTGRP   
+  ON   
+   ( TACCTGRP.AcctGrpID = @NYB_TRIPARTY_REPO_ACCTGRPID )  AND   
+   ( @AsOfDate BETWEEN TACCTGRP.EffectiveDateBegin AND TACCTGRP.EffectiveDateEnd ) AND   
+   ( ISNULL(TACCTGRP.IsDeleted,0) = 0 )    
+ WHERE   
+  ( ISNULL(TMP_LN.FinderNbr,'') = @NYB_TRIPARTY_REPO_FINDER ) AND   
+  ( TMP_MA.TradeType = @TRIPARTY_REPO_TRADETYPE )  AND   
+  ( TMP_MA.AcctGrpID != @NYB_TRIPARTY_REPO_ACCTGRPID )
+
+ /*-------------------------------Insert data into  #TMP_BROKER -----------------------------------------------------------------------------*/  
+ IF OBJECT_ID('tempdb..#TMP_BROKER') IS NULL   
+    BEGIN  
+  SELECT TBRK.*
+  INTO #TMP_BROKER  
+  FROM MOBETTER.dbo.[Broker] AS TBRK  
+  LEFT JOIN MOBETTER.dbo.TriPartyBank AS TTPBRK  
+  ON ( TBRK.TriPartyID = TTPBRK.TriPartyID ) AND  
+   ( @AsOfDate BETWEEN TTPBRK.EffectiveDateBegin AND TTPBRK.EffectiveDateEnd ) AND   
+   ( ISNULL(TTPBRK.IsDeleted,0) = 0 )  
+  LEFT JOIN MOBETTER.dbo.TriPartyBankGroup AS TTPBRKGRP  
+  ON ( TTPBRKGRP.TriPartyGrpID = TTPBRK.TriPartyGrpID ) AND  
+   ( @AsOfDate BETWEEN TTPBRKGRP.EffectiveDateBegin AND TTPBRKGRP.EffectiveDateEnd ) AND   
+   ( ISNULL(TTPBRKGRP.IsDeleted,0) = 0 )  
+  WHERE   
+   ( @AsOfDate BETWEEN TBRK.EffectiveDateBegin AND TBRK.EffectiveDateEnd ) AND   
+   ( ISNULL(TBRK.IsDeleted,0) = 0 ) AND     
+   ( ISNULL(TTPBRKGRP.TriPartyGrpDesc,'')  IN (@EUROCLEAR_TRIPARTY_GRPDESC,''))
+ END  
+  
+ IF NOT EXISTS (SELECT * FROM tempdb..sysindexes   
+       WHERE id = OBJECT_ID('tempdb..#TMP_BROKER') AND name='IDX_TMP_BROKER')  
+ BEGIN         
+  CREATE INDEX IDX_TMP_BROKER ON #TMP_BROKER ( BrkNbr )  
+ END  
+  
+ /*-------------------------------Insert data into  #TMP_BROKER_GROUP -----------------------------------------------------------------------------*/  
+ IF OBJECT_ID('tempdb..#TMP_BROKER_GROUP') IS NULL   
+    BEGIN  
+		SELECT TBRKGRP.*   
+		INTO #TMP_BROKER_GROUP  
+		FROM MOBETTER.dbo.[BrokerGroup] AS TBRKGRP    
+		WHERE   
+		 ( @AsOfDate BETWEEN TBRKGRP.EffectiveDateBegin AND TBRKGRP.EffectiveDateEnd ) AND   
+		 ( ISNULL(TBRKGRP.IsDeleted,0) = 0 )     
+	END  
+  
+ /*-------------------------------Insert data into #TMP_DOMAIN_LOOKUP_VALUE -----------------------------------------------------------------------------*/  
+    IF OBJECT_ID('tempdb..#TMP_DOMAIN_LOOKUP_VALUE') IS NULL   
+    BEGIN  
+		SELECT TDLV.*   
+		INTO #TMP_DOMAIN_LOOKUP_VALUE   
+		FROM dbo.DomainLookUpValue  TDLV  
+		WHERE DomainLookUpID =  @CM_SECTION_DOMAINLOOKUP_ID    
+	END  
+
+ /*-------------------------------Insert data into  #TMP_ACCOUNT_GROUP -----------------------------------------------------------------------------*/  
+ IF OBJECT_ID('tempdb..#TMP_ACCOUNT_GROUP') IS NULL   
+    BEGIN  
+  SELECT TACCTGRP.*   
+  INTO #TMP_ACCOUNT_GROUP  
+  FROM MOBETTER.dbo.[AccountGroup] AS TACCTGRP  
+  WHERE   
+   ( @AsOfDate BETWEEN EffectiveDateBegin AND EffectiveDateEnd )    AND   
+   ( ISNULL(IsDeleted,0) = 0 ) AND  
+   ( AcctGrpID IN  
+    (  
+     SELECT  
+       AcctGrpID   
+     FROM  
+       MOBETTER.dbo.Account   
+     WHERE  
+       ( @AsOfDate BETWEEN EffectiveDateBegin AND EffectiveDateEnd ) AND   
+       ( ISNULL(IsDeleted,0) = 0 )  AND  
+       ( IsOwnRepo = 1 OR  IsFIRepo = 1 ) AND
+       ( IsALDTriparty = 0 )  
+    )   
+   )     
+ END  
+
+ /*-------------------------------Insert data into  #TMP_ACCTGRP_PRODUCTPRINCIPAL -----------------------------------------------------------------------------*/  
+ IF OBJECT_ID('tempdb..#TMP_ACCTGRP_PRODUCTPRINCIPAL') IS NULL   
+    BEGIN  
+  SELECT   
+   AGPPM.PrincipalShortName,   
+   ACCGRP.AcctGrpName,  
+   AGPPM.ProductID,   
+   AGPPM.AcctGrpID,   
+   AGPPM.Principal   
+   ,ProductLine
+  INTO #TMP_ACCTGRP_PRODUCTPRINCIPAL  
+  FROM   
+   MOBETTER.DBO.AccountGroupProductPrincipalMapping AGPPM  
+  INNER JOIN #TMP_ACCOUNT_GROUP ACCGRP   
+  ON  
+   ACCGRP.AcctGrpID = AGPPM.AcctGrpID  
+  INNER JOIN MOBETTER.DBO.ProductLinePrincipalMatrix  PPM  
+  ON   
+   AGPPM.ProductID = PPM.ProductID  
+  WHERE   
+   ActivationStatus = @ACTIVEREPO_TYPE  
+   AND ISNULL(AGPPM.IsDeleted,0) = 0    
+   AND ISNULL(PPM.IsDeleted,0) = 0   
+   AND ProductLine LIKE @REPO_TYPE 
+   AND ( @AsOfDate BETWEEN AGPPM.EffectiveDateBegin AND AGPPM.EffectiveDateEnd )  
+  ORDER BY  
+   AGPPM.ProductID,   
+   AGPPM.AcctGrpID  
+ END  
+
+ /*-------------------------------Insert Table Schema into temp table #TMP_CASH_MOVEMENT -----------------------------------------------------------------------------*/  
+ IF OBJECT_ID('tempdb..#TMP_CASH_MOVEMENT') IS NULL   
+ BEGIN  
+  SELECT *   
+  INTO   
+   #TMP_CASH_MOVEMENT  
+  FROM   
+   LAVA.dbo.f_CreateCashMovementSchema()  
+ END  
+  
+ TRUNCATE TABLE #TMP_CASH_MOVEMENT   
+  
+ /*-------------------------------Insert data into #TMP_ACCTGRP_CASH_WIRE_CODE -----------------------------------------------------------------------------*/  
+ IF OBJECT_ID('tempdb..#TMP_ACCTGRP_CASH_WIRE_CODE') IS NULL   
+    BEGIN  
+  SELECT   
+   TCWACCTGRP.AcctGrpID,  
+   TCWACCTGRP.CashWireCode,  
+   TCWACCTGRP.IsNetPairOff,  
+   TCWACCTGRP.IsDisplayOnDashboard,  
+   TCWACCTGRP.ProductID,  
+   AGPPM.PrincipalShortName AS CashWirePrincipalShortName  
+  INTO   
+   #TMP_ACCTGRP_CASH_WIRE_CODE  
+  FROM      
+   dbo.[EuroclearCashMovementAcctGrpWireCode] AS TCWACCTGRP  
+  INNER JOIN   
+   MOBETTER.dbo.AccountGroupProductPrincipalMapping  AGPPM  
+  ON TCWACCTGRP.ProductId = AGPPM.ProductId  
+     AND TCWACCTGRP.Acctgrpid = AGPPM.Acctgrpid  
+  WHERE   
+   ( @AsOfDate BETWEEN TCWACCTGRP.EffectiveDateBegin AND TCWACCTGRP.EffectiveDateEnd )   
+   AND ( @AsOfDate BETWEEN AGPPM.EffectiveDateBegin AND AGPPM.EffectiveDateEnd )  
+   AND (ISNULL(TCWACCTGRP.IsDeleted,0) = 0 )   
+ END  
+   
+ --/*-------------------------------Insert data into ##TMP_BROKER_CASH_WIRE_CODE -----------------------------------------------------------------------------*/  
+ IF OBJECT_ID('tempdb..#TMP_BROKER_CASH_WIRE_CODE') IS NULL   
+ BEGIN  
+  SELECT   
+   TCWBRK.BrkNbr,  
+   TCWBRK.CashWireCode      
+  INTO   
+   #TMP_BROKER_CASH_WIRE_CODE  
+  FROM   
+   dbo.[EuroclearCashMovementBrokerWireCode] AS TCWBRK  
+  WHERE   
+   ( @AsOfDate BETWEEN EffectiveDateBegin AND EffectiveDateEnd ) AND   
+   ( ISNULL(IsDeleted,0) = 0 )     
+ END   
+
+ IF OBJECT_ID('tempdb..#TMP_TP_EUROCLEAR_BANK_GROUP') IS NULL 
+ BEGIN  
+  SELECT   
+   TBL_TP_BANKGROUP.TriPartyGrpID,  
+   TBL_TP_BANKGROUP.TriPartyGrpDesc      
+  INTO      
+   #TMP_TP_EUROCLEAR_BANK_GROUP
+  FROM   
+   MOBETTER.dbo.TriPartyBankGroup AS TBL_TP_BANKGROUP  
+  WHERE   
+   ( @AsOfDate BETWEEN EffectiveDateBegin AND EffectiveDateEnd ) AND   
+   ( ISNULL(IsDeleted,0) = 0 ) AND 
+   ( TBL_TP_BANKGROUP.TriPartyGrpID = @EUROCLEAR_TRIPARTY_GROUP_ID )
+ END    
+  
+ --Create exchange rate table to USD for efficiency  
+ SELECT DISTINCT CollCCYCode, USDFXRate = GLOBALONE.dbo.f_GetCurrencyConversion( @ReferenceDate, CollCCYCode,'USD')   
+ INTO #TMP_CURRENCY_RATES  
+ FROM #TMP_MASTER_ACTIVITY 
+
+ /*-------------------------------Insert into #TMP_MASTER_ACTIVITY_PAYABLE_AMOUNT--------------------------------*/   
+ SELECT  
+  TMP_MA.*,  
+  ProjectedNetExchange = NetExchangeUSD,  
+  SettledNetExchange =  CASE WHEN ( TradeType = @TRIPARTY_REPO_TRADETYPE  AND G1Status = @G1_STATUS_SETTLED  ) OR   
+          ( TradeType != @TRIPARTY_REPO_TRADETYPE AND EuroclearStatus = @G1_STATUS_SETTLED   )  THEN NetExchangeUSD
+           ELSE 0   
+           END,  
+  FailedNetExchange =   CASE WHEN ( TradeType = @TRIPARTY_REPO_TRADETYPE  AND G1Status = @G1_STATUS_FAILED  ) OR   
+          ( TradeType != @TRIPARTY_REPO_TRADETYPE AND EuroclearStatus = @G1_STATUS_FAILED   )  THEN NetExchangeUSD
+           ELSE 0   
+           END  
+ INTO   
+  #TMP_MASTER_ACTIVITY_PAYABLE_AMOUNT       
+ FROM   
+ (  
+  SELECT TMP_MA_SRC.*,   
+   NetExchangeUSD = CASE WHEN ( TMP_MA_SRC.IsCashmovement = 1 ) THEN  ( NetExchange * TMP_CUR.USDFXRate )  
+         ELSE 0   
+         END,
+   EuroclearStatus = CASE WHEN TSET.EuroclearStatus = 0 THEN 'Open' 
+						  WHEN TSET.EuroclearStatus = 1 THEN 'Settled'
+						  WHEN TSET.EuroclearStatus = 2 THEN 'Failed'
+						  ELSE 'Open'
+					 END
+  FROM   
+  (  
+   SELECT *,   
+       IsCashMovement = CASE WHEN ( G1Status <> @G1_STATUS_CANCELLED ) AND  
+             ( ISNULL(NetExchange,0) <> 0 ) AND  
+             ( FaceAmount <> 0 ) AND  
+     ( CollCCYCode <> ( CASE WHEN @EXCLUDE_EUR_CCY = 'Y' THEN 'EUR' ELSE '' END ) ) AND  
+             (  
+            ( SettlementDate = @AsOfDate ) OR   
+            (  
+             ( SettlementDate < @AsOfDate ) AND EXISTS ( SELECT TSETL.BGNREF FROM LAVA.DBO.SettlementStatus AS TSETL  
+                           WHERE ( TSETL.AsOfDate = @AsOfDate )     AND    
+                           ( TSETL.BGNREF = TMP_MACT.BGNREF ) AND   
+                           ( ISNULL(TSETL.AcctNbr, TMP_MACT.AcctNbr) = TMP_MACT.AcctNbr )  )  
+                            
+            )  
+             )  THEN  1  
+         ELSE 0   
+         END   
+   FROM   
+    #TMP_MASTER_ACTIVITY AS TMP_MACT ) AS TMP_MA_SRC  
+   INNER JOIN #TMP_CURRENCY_RATES AS TMP_CUR   
+    ON ( TMP_MA_SRC.CollCCYCode = TMP_CUR.CollCCYCode ) 
+   LEFT JOIN (
+			  SELECT DISTINCT
+				  BgnRef, SettlementDate, AcctNbr, EuroclearStatus 
+			  FROM dbo.SettlementStatus
+			 ) AS TSET
+	ON ( TMP_MA_SRC.BgnRef = TSET.BgnRef ) AND
+	   ( TMP_MA_SRC.SettlementDate = TSET.SettlementDate ) AND
+	   ( TMP_MA_SRC.AcctNbr = TSET.AcctNbr )
+	   
+ ) AS TMP_MA   
+
+ /*-------------------------------Insert into #TMP_OPERATION_SHEET_PAYABLE_AMOUNT--------------------------------*/	
+	SELECT
+		TMP_OP.*,
+		ProjectedNetExchange = NetExchangeUSD,
+		SettledNetExchange =  CASE WHEN ( TradeType = @TRIPARTY_REPO_TRADETYPE  AND G1Status = @G1_STATUS_SETTLED  ) OR 
+										( TradeType != @TRIPARTY_REPO_TRADETYPE AND EuroclearStatus = @G1_STATUS_SETTLED   )  THEN NetExchangeUSD 
+								   ELSE 0 
+								   END,
+		FailedNetExchange =   CASE WHEN ( TradeType = @TRIPARTY_REPO_TRADETYPE  AND G1Status = @G1_STATUS_FAILED
+										) OR 
+										( TradeType != @TRIPARTY_REPO_TRADETYPE AND EuroclearStatus = @G1_STATUS_FAILED   )  THEN NetExchangeUSD 
+								   ELSE 0 
+								   END
+	INTO 
+		#TMP_OPERATION_SHEET_PAYABLE_AMOUNT		 		
+	FROM 
 	(
-		SecID,
-		CUSIP,
-		SEDOL,
-		ISIN,
-		SecCode,
-		BucketSecType,
-		DateEX,
-		RecordDate,
-		DivRate,
-		SecurityDesc1,
-		SecurityDesc2,
-		ISOCountry,
-		TickSymb,
-		CcyCode,
-		TotalHolding,
-		Security_Maturity_Date
-	)
-	SELECT  
-		SecID,
-		CUSIP,
-		SEDOL,
-		ISIN,
-		SecCode,
-		BucketSecType,
-		DateEX,
-		RecordDate,--CONVERT(VARCHAR(10),ISNULL(RecordDate,''),101),
-		DivRate,
-		SecurityDesc1,
-		SecurityDesc2,
-		ISOCountry,
-		TickSymb,
-		CcyCode,
-		ISNULL(SUM(UnitsTotal), 0),--(CASE SUM(UnitsTotal) WHEN 0 THEN 1 ELSE SUM(UnitsTotal) END)
-		Security_Maturity_Date
-	FROM 
-		@PositionDetails
-	GROUP BY 
-		SeciD,
-		CUSIP,
-		SEDOL,
-		ISIN,
-		SecCode,
-		BucketSecType,
-		DateEX,
-		RecordDate,
-		DivRate,
-		SecurityDesc1,
-		SecurityDesc2,
-		ISOCountry,
-		TickSymb,
-		CcyCode,
-		Security_Maturity_Date
-
-	--Obtain price (1 business day old) for security with same currency as CollCCYCode
-	UPDATE
-		@USVsLndAvailability
-	SET
-		Price = (CASE @BucketSecType WHEN 'FI' THEN Pr.Price ELSE (Pr.Price/100) END),
-		FxRate = 1, --FXRate will be same for security with same currency as CollCCYCode
-		PriceBaseCurrency = (CASE @BucketSecType WHEN 'FI' THEN Pr.Price ELSE (Pr.Price/100) END)
-	FROM
-		@USVsLndAvailability Report
-	INNER JOIN	
-		REFERENCE.dbo.Price Pr
-	ON
-		Report.SecID = Pr.SecID 
-	WHERE
-		Report.CCYCode = @CollCCYCode AND --Report.CCYCode = 'USD' AND
-		Pr.PricingDate >= @PrevBizDay
-
-	--Obtain price (1 business day old) for security with currency different from CollCCYCode
-	UPDATE
-		@USVsLndAvailability
-	SET 
-		Price = (( CASE @BucketSecType WHEN 'FI' THEN Pr.Price ELSE (Pr.Price/100) END )/((CASE fx.Rate WHEN 0 THEN NULL ELSE fx.Rate END) /100)),
-		FxRate = ((CASE fx.Rate WHEN 0 THEN NULL ELSE fx.Rate END) /100),
-		PriceBaseCurrency = (CASE @BucketSecType WHEN 'FI' THEN Pr.Price ELSE (Pr.Price/100) END) 
-	FROM
-		@USVsLndAvailability Report
-	INNER JOIN
-		REFERENCE.dbo.Price Pr
-	ON
-		Report.SecID = Pr.SecID 
-	LEFT JOIN 
-		REFERENCE.dbo.ForeignExchange fx
-	ON 
-		fx.CCYCode = Pr.CCYCode AND 
-		fx.BaseCCYCode = @CollCCYCode AND  --fx.BaseCCYCode = 'USD' AND 
-		FXDate >= @PrevBizDay
-	WHERE
-		Report.CCYCode <> @CollCCYCode AND --Report.CCYCode <> 'USD' AND
-		Pr.PricingDate >= @PrevBizDay
-
-	--Obtain price (2 business day old) for security with same currency as CollCCYCode
-	UPDATE
-		@USVsLndAvailability
-	SET
-		Price = (CASE @BucketSecType WHEN 'FI' THEN Pr.Price ELSE (Pr.Price/100) END),
-		FxRate = 1, --FXRate will be same for security with same currency as CollCCYCode
-		PriceBaseCurrency = (CASE @BucketSecType WHEN 'FI' THEN Pr.Price ELSE (Pr.Price/100) END)
-	FROM
-		@USVsLndAvailability Report
-	INNER JOIN	
-		REFERENCE.dbo.Price Pr
-	ON
-		Report.SecID = Pr.SecID 
-	WHERE
-		Report.CCYCode = @CollCCYCode AND --Report.CCYCode = 'USD' AND
-		Pr.PricingDate >= @PrevOfPrevBizDay AND
-		(Report.Price IS NULL OR Report.Price = 0)
-
-	--Obtain price (2 business day old) for security with currency different from CollCCYCode
-	UPDATE
-		@USVsLndAvailability
-	SET 
-		Price = (( CASE @BucketSecType WHEN 'FI' THEN Pr.Price ELSE (Pr.Price/100) END )/((CASE fx.Rate WHEN 0 THEN NULL ELSE fx.Rate END) /100)),
-		FxRate = ((CASE fx.Rate WHEN 0 THEN NULL ELSE fx.Rate END) /100),
-		PriceBaseCurrency = (CASE @BucketSecType WHEN 'FI' THEN Pr.Price ELSE (Pr.Price/100) END)
-	FROM
-		@USVsLndAvailability Report
-	INNER JOIN
-		REFERENCE.dbo.Price Pr
-	ON
-		Report.SecID = Pr.SecID 
-	LEFT JOIN 
-		REFERENCE.dbo.ForeignExchange fx
-	ON 
-		fx.CCYCode = Pr.CCYCode AND 
-		fx.BaseCCYCode = @CollCCYCode AND 
-		FXDate >= @PrevOfPrevBizDay
-	WHERE
-		Report.CCYCode <> @CollCCYCode AND --Report.CCYCode <> 'USD' AND
-		Pr.PricingDate >= @PrevOfPrevBizDay AND
-		(Report.Price IS NULL OR Report.Price = 0)
---	END
-
-	-- Calculate USOnLoan
-	UPDATE 
-		@USVsLndAvailability
-	SET 
-		USOnLoan = ISNULL(Loan.USOnLoan, 0)
-	FROM 
-		@USVsLndAvailability Position
-	LEFT JOIN
+		SELECT TMP_OPS_SRC.*, 
+			NetExchangeUSD = CASE WHEN ( TMP_OPS_SRC.IsCashmovement = 1 ) THEN  ( G1NetExchange * TMP_CUR.USDFXRate )
+									ELSE 0 
+									END 
+		FROM 
 		(
-			SELECT 
-				SecId, SUM(ISNULL(FaceAmount, 0)) USOnLoan 
+			SELECT *, 
+				   IsCashMovement = CASE WHEN ( G1Status <> @G1_STATUS_CANCELLED ) AND
+											  ( ISNULL(G1NetExchange,0) <> 0 ) AND
+											  ( FaceAmount <> 0 )	AND
+											  ( CollCCYCode <> ( CASE WHEN @EXCLUDE_EUR_CCY = 'Y' THEN 'EUR' ELSE '' END ) ) AND --For USD
+											  (
+												( SettlementDate = @AsOfDate ) OR 
+												(
+													( SettlementDate < @AsOfDate ) AND EXISTS ( SELECT TSETL.BGNREF FROM LAVA.DBO.SettlementStatus AS TSETL   
+																							    WHERE ( TSETL.AsOfDate = @AsOfDate )     AND  
+																									  ( TSETL.BGNREF = TMP_OPS.BGNREF ) AND 
+																									  ( ISNULL(TSETL.AcctNbr, TMP_OPS.AcctNbr) = TMP_OPS.AcctNbr )  )
+																							   
+												)
+											  )  THEN  1
+									ELSE 0 
+									END 
 			FROM 
-				@LoanDetails 
-			WHERE 
-				IsLnd = 0 
-			GROUP BY SecId
-		) Loan
-	ON
-		Position.SecId = Loan.SecId 
-
-	-- Apply pending logic on USOnLoan
-	UPDATE 
-		@USVsLndAvailability
-	SET 
-		USOnLoan = USOnLoan + ISNULL(FaceAmount, 0)
-	FROM 
-		@USVsLndAvailability Position
-	LEFT JOIN
-	(
-		SELECT
-			SecID, FaceAmount = ISNULL(SUM(FaceAmount), 0)
-		FROM
-			#PendingTbl 
-		WHERE
-			FinderNbr = ''
-		GROUP BY 
-			SecID
-	) PT
-	ON
-		Position.SecID = PT.SecID
-
-
-	-- Calculate LdnOnLoan
-	UPDATE 
-		@USVsLndAvailability
-	SET 
-		LdnOnLoan = ISNULL(Loan.LdnOnLoan, 0)
-	FROM 
-		@USVsLndAvailability Position
-	LEFT JOIN
-		(SELECT 
-			SecId,SUM(ISNULL(FaceAmount, 0)) LdnOnLoan 
-		FROM 
-			@LoanDetails 
-		WHERE 
-			IsLnd = 1 
-		GROUP BY 
-			SecId
-		) Loan
-	ON
-		Position.SecId = Loan.SecId 
-
-	-- Apply pending logic on LdnOnLoan
-	UPDATE 
-		@USVsLndAvailability
-	SET 
-		LdnOnLoan = LdnOnLoan + ISNULL(FaceAmount, 0)
-	FROM 
-		@USVsLndAvailability Position
-	LEFT JOIN
-	(
-		SELECT
-			SecID, FaceAmount = ISNULL(SUM(FaceAmount), 0)
-		FROM
-			#PendingTbl 
-		WHERE
-			FinderNbr = '000LDN'
-		GROUP BY 
-			SecID
-	) PT
-	ON
-		Position.SecID = PT.SecID
-
-
-	-- Calculate USTraderLendable,LdnTraderLendable
-	UPDATE 
-		@USVsLndAvailability
-	SET 
-		--USTraderLendable = ROUND((TotalHolding * @USPercent) - USOnLoan, 0),
-		USTraderLendable =  ROUND(((((USOnLoan + LdnOnLoan) + ISNULL(UnitsTraderLendable,0)) * @USPercent) - USOnLoan),0),
-		--LdnTraderLendable = ROUND((TotalHolding * @LndPercent) - LdnOnLoan, 0)
-		LdnTraderLendable =  ROUND(((((USOnLoan + LdnOnLoan) + ISNULL(UnitsTraderLendable,0)) * @LndPercent) - LdnOnLoan),0)
-	FROM 
-		@USVsLndAvailability Loan
-	INNER JOIN
-		(SELECT SecId, SUM(UnitsTraderLendable) UnitsTraderLendable FROM @PositionDetails GROUP BY SecId) Position
-	ON
-		Position.SecId = Loan.SecId
-
-		
-	-- Calculate USBrokerLendable,LdnBrokerLendable
-	UPDATE 
-		@USVsLndAvailability
-	SET 
-		USBrokerLendable =  ROUND(((((USOnLoan + LdnOnLoan) + ISNULL(UnitsBrokerLendable,0)) * @USPercent) - USOnLoan),0),
-		LdnBrokerLendable =  ROUND(((((USOnLoan + LdnOnLoan) + ISNULL(UnitsBrokerLendable,0)) * @LndPercent) - LdnOnLoan),0)
-	FROM 
-		@USVsLndAvailability Loan
-	INNER JOIN
-		(SELECT SecId, SUM(UnitsBrokerLendable) UnitsBrokerLendable FROM @PositionDetails GROUP BY SecId) Position
-	ON
-		Position.SecId = Loan.SecId
-
-	-- Calculate TotalOnLoan,TotalTraderLendable,TotalBrokerLendable
-	UPDATE 
-		@USVsLndAvailability
-	SET  
-		TotalOnLoan			= USOnLoan + LdnOnLoan,
-		TotalTraderLendable = USTraderLendable + LdnTraderLendable,
-		TotalBrokerLendable = USBrokerLendable + LdnBrokerLendable
-
-	-- Calculate USTraderLendable, LdnTraderLendable, USBrokerLendable, LdnBrokerLendable
-	UPDATE 
-		@USVsLndAvailability
-	SET  
-		RecordDate			= ISNULL(RecordDate, ''),
-		DateEx				= ISNULL(DateEx, ''),
-		DivRate				= ISNULL(DivRate, 0),
-		Price				= ISNULL(Price, 0),
-		PriceBaseCurrency	= ISNULL(PriceBaseCurrency,0),
-		FxRate				= ISNULL(FxRate,0),
-		USTraderLendable	= CASE WHEN TotalTraderLendable < USTraderLendable THEN TotalTraderLendable ELSE USTraderLendable END, --Select min of US Trader Lendable and Total Trader Lendable
-		LdnTraderLendable	= CASE WHEN TotalTraderLendable < LdnTraderLendable THEN TotalTraderLendable ELSE LdnTraderLendable END, --Select min of Ldn Trader Lendable and Total Trader Lendable
-		USBrokerLendable	= CASE WHEN TotalBrokerLendable < USBrokerLendable THEN TotalBrokerLendable ELSE USBrokerLendable END, --Select min of US Broker Lendable and Total Broker Lendable
-		LdnBrokerLendable	= CASE WHEN TotalBrokerLendable < LdnBrokerLendable THEN TotalBrokerLendable ELSE LdnBrokerLendable END --Select min of London Broker Lendable and Total Broker Lendable
+				#TMP_OPERATION_SHEET AS TMP_OPS ) AS TMP_OPS_SRC
+			INNER JOIN #TMP_CURRENCY_RATES AS TMP_CUR 
+				ON ( TMP_OPS_SRC.CollCCYCode = TMP_CUR.CollCCYCode )
 	
+	) AS TMP_OP
 
+ --========================================================================================================================================================  
+ /*-------------------------------Payment Summary for Customers and Counter Parties - Insert into #TMP_PAYMENT_SUMMARY--------------------------------*/   
+ --========================================================================================================================================================  
+  
+ IF OBJECT_ID('tempdb..#TMP_PAYMENT_SUMMARY','U') IS NULL     
+ BEGIN  
+  SELECT  
+   SectionID = CONVERT(INT, 0),  
+   Description = CONVERT(VARCHAR(MAX), ''),  
+   TMP_ACCT_GRP.AcctGrpID,  
+   TMP_ACCT_GRP.AcctGrpName,  
+   BrkNbr = TMP_PAY_AMT.BrkNbr,     
+   BrkGrpCode = TMP_PAY_AMT.BrkGrpCode,  
+   BrkGrpID = TMP_PAY_AMT.BrkGrpID,  
+   DueToAccount = CONVERT(VARCHAR, ''),  
+   SecCodes = CONVERT(VARCHAR(MAX), ''),  
+   CashWireCode = CONVERT(VARCHAR(50),''),  
+   ShowPaymentApproval = CONVERT(BIT, 0),  
+   ShowMoneyWire = CONVERT(BIT, 0),  
+   ProjectedReceivableFrom = TMP_PAY_AMT.ProjectedNetExchange,  
+   ProjectedPayableTo = TMP_PAY_AMT.ProjectedNetExchange,  
+   SettledReceivableFrom = TMP_PAY_AMT.SettledNetExchange,  
+   SettledPayableTo = TMP_PAY_AMT.SettledNetExchange,  
+   Remarks =  CONVERT(VARCHAR(MAX), ''),  
+   SummaryProductId  = CONVERT(INT,0),  
+   SummaryPrincipalShortName = CONVERT(VARCHAR,NULL),
+   CollCCYCode = TMP_PAY_AMT.CollCCYCode  
+  INTO #TMP_PAYMENT_SUMMARY  
+  FROM  
+   #TMP_ACCOUNT_GROUP TMP_ACCT_GRP   
+   CROSS JOIN   
+    #TMP_MASTER_ACTIVITY_PAYABLE_AMOUNT AS TMP_PAY_AMT  
+  WHERE ( 1 = 0 )  
+ END   
+ 
+ 
+ --Prepare Pair Off Section ( Customer )          
+ SELECT   
+  SectionID = @CUSTOMER_CP_PAIROFF_SECTIONID,       
+  [Description] = PrincipalShortName + ' -  ' + @PAIR_OFF_SUFFIX ,  
+  PrincipalShortName,  
+  ProductId,  
+  BrkNbr = '',  
+  BrkGrpCode = '',     
+  DepoInd = '',    
+  ProjectedReceivableFrom = CASE WHEN PrincipalShortName IN (SELECT PrincipalShortName FROM #TMP_SKIPNETPAIROFF) THEN  
+            SUM(CASE WHEN (ProjectedNetExchange < 0) THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END )  
+         ELSE  
+         CASE WHEN SUM(ProjectedNetExchange) < 0 THEN SUM(ProjectedNetExchange)   
+           ELSE 0   
+           END  
+         END,  
+  ProjectedPayableTo = CASE WHEN PrincipalShortName IN (SELECT PrincipalShortName FROM #TMP_SKIPNETPAIROFF) THEN  
+            SUM(CASE WHEN (ProjectedNetExchange > 0) THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END )  
+        ELSE  
+         CASE WHEN SUM(ProjectedNetExchange) > 0 THEN SUM(ProjectedNetExchange)   
+          ELSE 0   
+          END  
+        END,  
+  SettledReceivableFrom = CASE WHEN PrincipalShortName IN (SELECT PrincipalShortName FROM #TMP_SKIPNETPAIROFF) THEN  
+            SUM(CASE WHEN (SettledNetExchange < 0) THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END )  
+        ELSE  
+         CASE WHEN SUM(SettledNetExchange) < 0 THEN SUM(SettledNetExchange)   
+           ELSE 0   
+           END  
+        END,  
+  SettledPayableTo = CASE WHEN PrincipalShortName IN (SELECT PrincipalShortName FROM #TMP_SKIPNETPAIROFF) THEN  
+            SUM(CASE WHEN (SettledNetExchange > 0) THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END )  
+       ELSE  
+        CASE WHEN SUM(SettledNetExchange) > 0 THEN SUM(SettledNetExchange)   
+          ELSE 0   
+          END  
+       END,    
+  Remarks = @PAIR_OFF_SUFFIX,
+  CollCCYCode   
+ INTO #TMP_CUSTOMER_PAIROFF  
+ FROM  
+ (     
+  SELECT   
+   PrincipalShortName,  
+   ProductId,  
+   TMP_PAY_AMT.AcctGrpID,   
+   TMP_PAY_AMT.SecCode,   
+   ProjectedNetExchange = SUM(ProjectedNetExchange),                     
+   SettledNetExchange =SUM(SettledNetExchange),
+   TMP_PAY_AMT.CollCCYCode    
+  FROM  
+   #TMP_MASTER_ACTIVITY_PAYABLE_AMOUNT AS TMP_PAY_AMT  
+  WHERE      
+   ( TMP_PAY_AMT.IsCashMovement = 1 ) AND		
+   ( TMP_PAY_AMT.Category = @PAIROFF_CATEGORY ) AND
+   ( TMP_PAY_AMT.TradeType IN ( @SECURITIES_LEND_TRADETYPE,@BILATERAL_REPO_TRADETYPE,@TRIPARTY_REPO_TRADETYPE  ) ) AND 
+   (   
+     TMP_PAY_AMT.DepoInd LIKE (@EURO_DEPOIND + '%')
+   ) AND  
+   (PrincipalShortName IS NOT NULL OR PrincipalShortName <> '') AND  
+   (ProductID IS NOT NULL OR ProductID <> 0)   
+  GROUP BY 
+   CollCCYCode,  
+   PrincipalShortName,   
+   ProductId,  
+   AcctGrpID,   
+   SecCode
+        
+   
+ ) AS Acct_PairOff  
+ GROUP BY  
+  CollCCYCode, 
+  PrincipalShortName,  
+  ProductId     
 
-	--Update TotalTraderLendableAfterAllRest, TotalBrokerLendableAfterAllRest
-	UPDATE
-		@USVsLndAvailability
-	SET
-		TotalTraderLendableAfterAllRest = ISNULL(UnitsTraderLendable, 0),
-		TotalBrokerLendableAfterAllRest = ISNULL(UnitsBrokerLendable, 0)
-	FROM 
-		@USVsLndAvailability Loan
-	INNER JOIN
-		(SELECT SecId, SUM(UnitsTraderLendable) UnitsTraderLendable, SUM(UnitsBrokerLendable) UnitsBrokerLendable FROM @PositionDetails GROUP BY SecId) Position
-	ON
-		Position.SecId = Loan.SecId
+  
+ --Prepare Pair Off Section ( Counterparty )   
+ SELECT   
+  SectionID = @CUSTOMER_CP_PAIROFF_SECTIONID,    
+  Description = TMP_PAY_AMT.BrkGrpCode + '(' + STUFF((SELECT DISTINCT ' / '+ TMP_MAST_ACT_SECCODE.SecCode   
+              FROM #TMP_MASTER_ACTIVITY_PAYABLE_AMOUNT AS TMP_MAST_ACT_SECCODE  
+              WHERE TMP_MAST_ACT_SECCODE.BrkNbr=TMP_PAY_AMT.BrkNbr AND           
+               ( TMP_MAST_ACT_SECCODE.Category = @PAIROFF_CATEGORY ) AND
+			    ( TMP_MAST_ACT_SECCODE.TradeType IN ( @SECURITIES_LEND_TRADETYPE,@BILATERAL_REPO_TRADETYPE,@TRIPARTY_REPO_TRADETYPE  )) AND  
+			   ( TMP_MAST_ACT_SECCODE.DepoInd LIKE @EURO_DEPOIND + '%' )  
+              FOR XML PATH('')),2,1,'')  
+        + ' )',    
+  ProjectedReceivableFrom = CASE WHEN ( SUM(ProjectedNetExchange) > 0 ) THEN SUM(ProjectedNetExchange)   
+            ELSE 0   
+            END,  
+    
+  ProjectedPayableTo = CASE WHEN ( SUM(ProjectedNetExchange) < 0 ) THEN SUM(ProjectedNetExchange)   
+          ELSE 0   
+          END,  
+    
+  SettledReceivableFrom = CASE WHEN ( SUM(SettledNetExchange) > 0 ) THEN SUM(SettledNetExchange)   
+             ELSE 0   
+          END,  
+    
+  SettledPayableTo = CASE WHEN ( SUM(SettledNetExchange) < 0 ) THEN SUM(SettledNetExchange)   
+        ELSE 0   
+        END,  
+  TMP_BRK_CWC.CashWireCode,  
+  TMP_PAY_AMT.BrkGrpID,
+  TMP_PAY_AMT.CollCCYCode 
+ INTO #TMP_CP_PAIROFF     
+ FROM   
+  #TMP_MASTER_ACTIVITY_PAYABLE_AMOUNT AS TMP_PAY_AMT  
+  LEFT JOIN   
+   #TMP_BROKER_CASH_WIRE_CODE AS TMP_BRK_CWC  
+  ON  
+   TMP_BRK_CWC.BrkNbr = TMP_PAY_AMT.BrkNbr  
+ WHERE       
+  ( TMP_PAY_AMT.IsCashMovement = 1 ) AND   
+  ( TMP_PAY_AMT.Category = @PAIROFF_CATEGORY ) AND  
+  ( TMP_PAY_AMT.TradeType IN ( @SECURITIES_LEND_TRADETYPE,@BILATERAL_REPO_TRADETYPE,@TRIPARTY_REPO_TRADETYPE  ) ) AND 
+  ( TMP_PAY_AMT.DepoInd LIKE @EURO_DEPOIND + '%' )  
+ GROUP BY   
+  TMP_PAY_AMT.CollCCYCode, TMP_PAY_AMT.BrkNbr, BrkGrpCode, TMP_BRK_CWC.CashWireCode, TMP_PAY_AMT.BrkGrpID 
+  
 
-	--Update UnitsAvailToLend	
-	UPDATE
-		@USVsLndAvailability
-	SET 
-		UnitsAvailToLend = CASE 
-								WHEN @FinderNbr != '000LDN' and @FinderAvailOnly = 1 THEN CASE WHEN TotalTraderLendableAfterAllRest < USTraderLendable THEN TotalTraderLendableAfterAllRest ELSE USTraderLendable END
-								WHEN @FinderNbr != '000LDN' and @FinderAvailOnly = 0 THEN CASE WHEN TotalTraderLendableAfterAllRest < TotalTraderLendable THEN TotalTraderLendableAfterAllRest ELSE TotalTraderLendable END
-								WHEN @FinderNbr = '000LDN' and @FinderAvailOnly = 1 THEN CASE WHEN TotalTraderLendableAfterAllRest < LdnTraderLendable THEN TotalTraderLendableAfterAllRest ELSE LdnTraderLendable END
-								WHEN @FinderNbr = '000LDN' and @FinderAvailOnly = 0 THEN CASE WHEN TotalTraderLendableAfterAllRest < TotalTraderLendable THEN TotalTraderLendableAfterAllRest ELSE TotalTraderLendable END
-							END
+ -- Details for Triparty Bony Domestic Bank  
+ SELECT   
+  SectionID = @EUROCLEAR_TRIPARTY_SECLEND_SECTIONID,
+  TMP_PAY_AMT.BrkNbr,   
+  TMP_PAY_AMT.SecCode,   
+  TPUID = ISNULL(TMP_PAY_AMT.TPUID, ''),   
+  TMP_PAY_AMT.BrkGrpCode,    
+  TMP_PAY_AMT.ProjectedNetExchange,  
+  TMP_PAY_AMT.SettledNetExchange,
+  TMP_PAY_AMT.CollCCYCode 
+ INTO    
+  #TMP_ACTIVITY_TP_EUROCLEAR
+ FROM   
+  #TMP_MASTER_ACTIVITY_PAYABLE_AMOUNT AS TMP_PAY_AMT  
+  INNER JOIN  
+   #TMP_BROKER TMP_BRK  
+  ON  
+   ( TMP_PAY_AMT.BrkNbr = TMP_BRK.BrkNbr )  
+  INNER JOIN  
+   MOBETTER.dbo.TriPartyBank AS TBL_TP_BANK  
+  ON  
+   ( TBL_TP_BANK.TriPartyID = TMP_BRK.TriPartyID ) AND  
+   ( @AsOfDate BETWEEN TBL_TP_BANK.EffectiveDateBegin AND TBL_TP_BANK.EffectiveDateEnd ) AND  
+   ( ISNULL(TBL_TP_BANK.IsDeleted,0) = 0 )   
+  INNER JOIN     
+   #TMP_TP_EUROCLEAR_BANK_GROUP AS TMP_TP_EURO_BNK_GRP 
+  ON  
+   ( TMP_TP_EURO_BNK_GRP.TriPartyGrpID = TBL_TP_BANK.TriPartyGrpID )  
+ WHERE  
+  ( TMP_PAY_AMT.IsCashMovement = 1 ) AND   
+  ( TMP_PAY_AMT.Category IN ( @NEW_CATEGORY, @RET_CATEGORY, @PAIROFF_CATEGORY ) )
 
-	--Update UnitsAvailToLendRest	
-	UPDATE
-		@USVsLndAvailability
-	SET 
-		UnitsAvailToLendRest = CASE 
-									WHEN @FinderNbr != '000LDN' and @FinderAvailOnly = 1 THEN CASE WHEN TotalBrokerLendableAfterAllRest < USBrokerLendable THEN TotalBrokerLendableAfterAllRest ELSE USBrokerLendable END
-									WHEN @FinderNbr != '000LDN' and @FinderAvailOnly = 0 THEN CASE WHEN TotalBrokerLendableAfterAllRest < TotalBrokerLendable THEN TotalBrokerLendableAfterAllRest ELSE TotalBrokerLendable END
-									WHEN @FinderNbr = '000LDN' and @FinderAvailOnly = 1 THEN CASE WHEN TotalBrokerLendableAfterAllRest < LdnBrokerLendable THEN TotalBrokerLendableAfterAllRest ELSE LdnBrokerLendable END
-									WHEN @FinderNbr = '000LDN' and @FinderAvailOnly = 0 THEN CASE WHEN TotalBrokerLendableAfterAllRest < TotalBrokerLendable THEN TotalBrokerLendableAfterAllRest ELSE TotalBrokerLendable END
-								END
-	/* Update Is_FISecurity_Matured to 1 if Security maturity is within 30 days of trade date */
-	
-	 UPDATE @USVsLndAvailability 
-	 SET 
-		Is_FISecurity_Matured = CASE WHEN ( BucketSecType <> 'FI' ) 
-								THEN 0 ELSE ( 
-										( CASE WHEN ( DATEDIFF(dd, @BussDate, ISNULL(Security_Maturity_Date,@BussDate)) < @Maturity_Days ) THEN 1 ELSE 0 END ) ) END	
-	 WHERE
-		Security_Maturity_Date <> 'N/A'
+ INSERT INTO #TMP_PAYMENT_SUMMARY  
+ (  
+  SectionID,  
+  Description,  
+  AcctGrpID,  
+  AcctGrpName,  
+  BrkNbr,  
+  BrkGrpCode,  
+  DueToAccount,    
+  ShowPaymentApproval,  
+  ShowMoneyWire,  
+  ProjectedReceivableFrom,  
+  ProjectedPayableTo,  
+  SettledReceivableFrom,  
+  SettledPayableTo,  
+  Remarks,  
+  SummaryPrincipalShortName,  
+  SummaryProductId,
+  CollCCYCode  
+ )  
+ SELECT DISTINCT  
+  SectionID = @CUSTOMER_REPO_PAYMENT_SECTIONID,  
+  [Description] = APP.PrincipalShortName + (CASE WHEN ISNULL(TMP_ACCT_GRP_CWC.IsNetPairOff,0) = 0 THEN @NEW_RET_SUFFIX ELSE @NET_SUFFIX END),  
+  AcctGrpID = 0,  
+  AcctGrpName = '',   
+  BrkNbr = '',  
+  BrkGrpCode = '',     
+  DueToAccount = '',    
+  ShowPaymentApproval = CASE WHEN ISNULL(TMP_ACCT_GRP_CWC.IsNetPairOff,0) = 1 THEN  
+         CASE WHEN ( ( (CASE   
+             WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 AND   
+                 SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 )   
+             THEN  SUM(ISNULL(ProjectedNetExchange,0) )  
+               
+             WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 AND   
+                 SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) <= 0 )  
+             THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END)  
+               
+             WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) <= 0 AND   
+                 SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 )  
+             THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END)  
+                 ELSE 0 END) > 0 ) OR  
+            ( SUM(CASE WHEN (ISNULL(PairOffType, '') != @PairOff) THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END) = SUM(CASE WHEN (ISNULL(PairOffType, '') != @PairOff) THEN ( ISNULL(SettledNetExchange,0) ) ELSE 0 END) AND  
+            ( (CASE   
+             WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 AND   
+                 SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 )   
+             THEN  SUM(ISNULL(ProjectedNetExchange,0) )  
+               
+             WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 AND   
+                 SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) <= 0 )  
+             THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END)  
+               
+             WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) <= 0 AND   
+                 SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 )  
+             THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END)  
+                 ELSE 0 END) > 0) )  
+             )  
+         THEN 1   
+         ELSE 0 END  
+        ELSE  
+         CASE WHEN ( ( SUM(CASE WHEN (ProjectedNetExchange > 0) THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END) > 0 ) OR  
+            ( SUM(CASE WHEN (ProjectedNetExchange > 0) THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END) = SUM(CASE WHEN (SettledNetExchange > 0) THEN ( ISNULL(SettledNetExchange,0) ) ELSE 0 END) AND  
+            ( SUM(CASE WHEN (ProjectedNetExchange > 0) THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END) <> 0) )  
+             )  
+         THEN 1   
+         ELSE 0 END  
+        END,         
+  ShowMoneyWire =   CASE WHEN ISNULL(TMP_ACCT_GRP_CWC.IsNetPairOff,0) = 1 THEN  
+         CASE WHEN (CASE   
+             WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 AND   
+                 SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 )   
+             THEN  SUM(ISNULL(ProjectedNetExchange,0) )  
+               
+             WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 AND   
+                 SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) <= 0 )  
+             THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END)  
+               
+             WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) <= 0 AND   
+                 SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 )  
+             THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END)  
+                 ELSE 0 END) > 0      
+         THEN 1   
+         ELSE 0 END  
+        ELSE  
+         CASE WHEN( SUM(CASE WHEN (ProjectedNetExchange > 0) THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END) <> 0)  
+         THEN 1   
+         ELSE 0 END  
+        END,  
+  ProjectedReceivableFrom = CASE WHEN ISNULL(TMP_ACCT_GRP_CWC.IsNetPairOff,0) = 1 THEN  
+          CASE   
+           WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) < 0 AND   
+              SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) < 0 )   
+           THEN  SUM(ISNULL(ProjectedNetExchange,0) )  
+  
+           WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) >= 0 AND   
+              SUM(CASE WHEN (ISNULL(PairOffType, '') = '' )  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) < 0 )  
+           THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END)  
+  
+           WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) < 0 AND   
+              SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) >= 0 )  
+           THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END)   
+          ELSE 0 END  
+          ELSE   
+         SUM(CASE WHEN (ProjectedNetExchange < 0) THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END )   
+          END,  
+  ProjectedPayableTo = CASE WHEN ISNULL(TMP_ACCT_GRP_CWC.IsNetPairOff,0) = 1 THEN  
+          CASE   
+            WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 AND   
+               SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 )   
+            THEN  SUM(ISNULL(ProjectedNetExchange,0) )  
+  
+            WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 AND   
+               SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) <= 0 )  
+            THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END)  
+  
+            WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) <= 0 AND   
+               SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END ) > 0 )  
+            THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END)  
+          ELSE 0 END  
+        ELSE   
+        SUM(CASE WHEN (ProjectedNetExchange > 0) THEN ( ISNULL(ProjectedNetExchange,0)) ELSE 0 END )   
+        END,  
+  SettledReceivableFrom = CASE WHEN ISNULL(TMP_ACCT_GRP_CWC.IsNetPairOff,0) = 1 THEN  
+          CASE   
+           WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END ) < 0 AND   
+              SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END ) < 0 )   
+           THEN  SUM(ISNULL(SettledNetExchange,0) )  
+  
+           WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END ) >= 0 AND   
+              SUM(CASE WHEN (ISNULL(PairOffType, '') = '' )  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END ) < 0 )  
+           THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END)  
+  
+           WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END ) < 0 AND   
+              SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END ) >= 0 )  
+           THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END)   
+          ELSE 0 END  
+        ELSE   
+         SUM( (CASE WHEN (SettledNetExchange < 0) THEN ( ISNULL(SettledNetExchange,0) ) ELSE 0 END) )   
+        END,  
+  SettledPayableTo = CASE WHEN ISNULL(TMP_ACCT_GRP_CWC.IsNetPairOff,0) = 1 THEN  
+         CASE   
+            WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END ) > 0 AND   
+               SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END ) > 0 )   
+            THEN  SUM(ISNULL(SettledNetExchange,0) )  
+  
+            WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END ) > 0 AND   
+               SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END ) <= 0 )  
+            THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END)  
+  
+            WHEN (SUM(CASE WHEN (ISNULL(PairOffType, '') = @Turnaround)  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END ) <= 0 AND   
+               SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END ) > 0 )  
+            THEN  SUM(CASE WHEN (ISNULL(PairOffType, '') = '')  THEN ( ISNULL(SettledNetExchange,0)) ELSE 0 END)  
+          ELSE 0 END  
+       ELSE    
+        SUM( (CASE WHEN (SettledNetExchange > 0) THEN ( ISNULL(SettledNetExchange,0) ) ELSE 0 END) )   
+       END,  
+  Remarks  =  (CASE WHEN ISNULL(TMP_ACCT_GRP_CWC.IsNetPairOff,0) = 0 THEN 'New Trade' ELSE 'Net Payment' END),  
+  APP.PrincipalShortName,  
+  APP.ProductID,
+  ISNULL(TMP_PAY_AMT.CollCCYCode, @Currency)
+ FROM   
+   #TMP_ACCTGRP_PRODUCTPRINCIPAL APP  
+  LEFT JOIN ( SELECT TMP_MA.*   
+     FROM #TMP_MASTER_ACTIVITY_PAYABLE_AMOUNT AS TMP_MA   
+     INNER JOIN #TMP_ACCTGRP_CASH_WIRE_CODE AS TMP_CW   
+     ON ( TMP_MA.AcctGrpID = TMP_CW.AcctGrpID ) AND   
+     ( ISNULL(TMP_MA.PrincipalShortName , '') = ISNULL(TMP_CW.CashWirePrincipalShortName,'') ) AND  
+     ( ISNULL(TMP_MA.ProductId , 0) = ISNULL(TMP_CW.ProductId,0) ) AND  
+      (  
+       ( ISNULL(TMP_CW.IsNetPairOff,0) = 0 AND ISNULL(TMP_MA.Category,@NEW_CATEGORY) IN ( @RET_CATEGORY, @NEW_CATEGORY )) OR   
+       ( ISNULL(TMP_CW.IsNetPairOff,0) = 1 AND ISNULL(TMP_MA.Category,@NEW_CATEGORY) IN ( @RET_CATEGORY, @NEW_CATEGORY))
+        
+       )       
+	  WHERE ( ISNULL(TradeType,@BILATERAL_REPO_TRADETYPE)  IN ( @BILATERAL_REPO_TRADETYPE, @TRIPARTY_REPO_TRADETYPE ) ) ) AS TMP_PAY_AMT 	 
+   ON   
+    ( APP.AcctGrpID = TMP_PAY_AMT.AcctGrpID ) AND  
+    ( ISNULL(APP.PrincipalShortName,'') = ISNULL(TMP_PAY_AMT.PrincipalShortName,'') ) AND  
+    ( ISNULL(APP.ProductId , 0) = ISNULL(TMP_PAY_AMT.ProductId,0) )     
+  LEFT JOIN #TMP_ACCTGRP_CASH_WIRE_CODE AS TMP_ACCT_GRP_CWC  
+   ON    
+    ( APP.AcctGrpID = TMP_ACCT_GRP_CWC.AcctGrpID ) AND  
+    ( ISNULL(APP.PrincipalShortName,'') = ISNULL(TMP_ACCT_GRP_CWC.CashWirePrincipalShortName,'')) AND  
+    ( ISNULL(APP.ProductId , 0) = ISNULL(TMP_ACCT_GRP_CWC.ProductId,0) )   
+  WHERE   
+   ( ISNULL(TMP_ACCT_GRP_CWC.IsDisplayOnDashboard,1) = 1 ) AND  
+   (APP.PrincipalShortName IS NOT NULL OR APP.PrincipalShortName <> '') AND  
+   (APP.ProductID IS NOT NULL OR APP.ProductID <> 0)     
+  GROUP BY   
+   ISNULL(TMP_PAY_AMT.CollCCYCode, @Currency),
+   APP.PrincipalShortName,       
+   APP.ProductID,   
+   ISNULL(IsNetPairOff,0)	
 
-	/* Update TPUID for Default Open and Default Term Loans */
-	
-	 UPDATE @USVsLndAvailability 
-	 SET 
-		Default_Open_TPUID = TPUID
-	FROM
-		MTMTripartyManualEntry TBL_MTMTRI
-	 WHERE
-		( TBL_MTMTRI.BrkNbr = @BrkNbr ) AND
-		( TBL_MTMTRI.CollSchedId = @CollSchedID ) AND		
-		( TBL_MTMTRI.IsDefaultOpen = 1 )
+ UNION ALL  
+  
+ SELECT 
+  SectionID = @CUSTOMER_CP_PAIROFF_SECTIONID,  
+  Description,   
+  AcctGrpID = 0,    
+  AcctGrpName = '',   
+  BrkNbr, BrkGrpCode, DepoInd,  
+  ShowPaymentApproval = CASE WHEN ( SettledPayableTo > 0 ) THEN 1   
+           ELSE 0   
+           END,   
+  ShowMoneyWire = CASE WHEN ( SettledPayableTo > 0 ) THEN 1   
+           ELSE 0   
+        END,  
+  ProjectedReceivableFrom, ProjectedPayableTo, SettledReceivableFrom, SettledPayableTo, Remarks,  
+  PrincipalShortName,  
+  ProductId,
+  CollCCYCode   
+ FROM  
+  #TMP_CUSTOMER_PAIROFF  
+   
+ UNION ALL  
+   
+ SELECT     
+  SectionID = @EURO_SETTLEMENT_SECTIONID,
+  Description = TMP_BROKER_GRP.BrkGrpName + @NEW_RET_SUFFIX ,   
+  AcctGrpID = 0,  
+  AcctGrpName = '',      
+  BrkNbr = TMP_PAY_AMT.BrkNbr,  
+  BrkGrpCode,       
+  DueToAccount = @EURO_DEPOIND,
+  ShowPaymentApproval = 0,  
+  ShowMoneyWire = 0,  
+  ProjectedReceivableFrom = SUM(CASE WHEN TMP_PAY_AMT.ProjectedNetExchange > 0 THEN TMP_PAY_AMT.ProjectedNetExchange ELSE 0 END),  
+  ProjectedPayableTo = SUM(CASE WHEN TMP_PAY_AMT.ProjectedNetExchange < 0 THEN TMP_PAY_AMT.ProjectedNetExchange ELSE 0 END),  
+  SettledReceivableFrom = SUM(CASE WHEN TMP_PAY_AMT.SettledNetExchange > 0 THEN TMP_PAY_AMT.SettledNetExchange ELSE 0 END),  
+  SettledPayableTo = SUM(CASE WHEN TMP_PAY_AMT.SettledNetExchange < 0 THEN TMP_PAY_AMT.SettledNetExchange ELSE 0 END),  
+  Remarks='',  
+  PrincipalShortName = '',  
+  ProductId = 0,
+  CollCCYCode = TMP_PAY_AMT.CollCCYCode   
+ FROM   
+  #TMP_MASTER_ACTIVITY_PAYABLE_AMOUNT AS TMP_PAY_AMT 
+  LEFT JOIN #TMP_BROKER_GROUP AS TMP_BROKER_GRP  
+    ON ( ISNULL(TMP_PAY_AMT.BrkGrpID,'') = ISNULL(TMP_BROKER_GRP.BrkGrpID, '') )
+ WHERE      
+  ( TMP_PAY_AMT.IsCashMovement = 1 ) AND      
+  ( TMP_PAY_AMT.TradeType = @BILATERAL_REPO_TRADETYPE ) AND 
+  ( TMP_PAY_AMT.Category IN (@NEW_CATEGORY, @RET_CATEGORY) ) AND  
+  ( TMP_PAY_AMT.DepoInd LIKE @EURO_DEPOIND + '%' )  
+ GROUP BY   
+  CollCCYCode,BrkNbr,BrkGrpCode 
+ HAVING  
+  (SUM(TMP_PAY_AMT.ProjectedNetExchange) <> 0)  
+  
+ UNION ALL  
+  
+ SELECT   
+  SectionID = @FAILS_SECTIONID,  
+  [Description] = PrincipalShortName + @NEW_RET_SUFFIX ,  
+  AcctGrpID = 0,  
+  AcctGrpName = '',        
+  BrkNbr = '',  
+  BrkGrpCode = '',     
+  DepoInd = '',  
+  ShowPaymentApproval = CASE WHEN SUM(TMP_PAY_AMT.FailedNetExchange) < 0 THEN 1 ELSE 0 END,  
+  ShowMoneyWire =    CASE WHEN SUM(TMP_PAY_AMT.FailedNetExchange) < 0 THEN 1 ELSE 0 END,  
+  ProjectedReceivableFrom = 0,  
+  ProjectedPayableTo = 0,  
+  SettledReceivableFrom = SUM(CASE WHEN TMP_PAY_AMT.FailedNetExchange < 0 THEN TMP_PAY_AMT.FailedNetExchange ELSE 0 END),  
+  SettledPayableTo = SUM(CASE WHEN TMP_PAY_AMT.FailedNetExchange > 0 THEN TMP_PAY_AMT.FailedNetExchange ELSE 0 END),  
+  Remarks = 'Fail',  
+  PrincipalShortName,  
+  ProductId,
+  CollCCYCode = TMP_PAY_AMT.CollCCYCode  
+ FROM   
+  #TMP_MASTER_ACTIVITY_PAYABLE_AMOUNT AS TMP_PAY_AMT  
+ WHERE      
+  ( TMP_PAY_AMT.IsCashMovement = 1 ) AND  
+  ( FedStatus = @G1_STATUS_FAILED ) AND 
+  ( TMP_PAY_AMT.AcctGrpName IS NOT NULL ) AND  
+  (PrincipalShortName IS NOT NULL OR PrincipalShortName <> '') AND  
+  (ProductId IS NOT NULL OR ProductId <> 0)
+ GROUP BY   
+  CollCCYCode,   
+  PrincipalShortName,  
+  ProductId
+    
+ UNION ALL  
+  
+ SELECT   
+  SectionID = @FAILS_SECTIONID,  
+  Description = BrkNbr + @NEW_RET_SUFFIX,   
+  AcctGrpID = 0,  
+  AcctGrpName = '',      
+  BrkNbr = TMP_PAY_AMT.BrkNbr,  
+  BrkGrpCode = TMP_PAY_AMT.BrkGrpCode,     
+  DueToAccount = '',    
+  ShowPaymentApproval = 0,  
+  ShowMoneyWire = 0,  
+  ProjectedReceivableFrom = 0,  
+  ProjectedPayableTo = 0,  
+  SettledReceivableFrom = SUM(CASE WHEN TMP_PAY_AMT.FailedNetExchange > 0 THEN TMP_PAY_AMT.FailedNetExchange ELSE 0 END),  
+  SettledPayableTo = SUM(CASE WHEN TMP_PAY_AMT.FailedNetExchange < 0 THEN TMP_PAY_AMT.FailedNetExchange ELSE 0 END),  
+  Remarks='',  
+  PrincipalShortName = '',  
+  ProductId = 0,
+  CollCCYCode =  TMP_PAY_AMT.CollCCYCode  
+ FROM   
+  #TMP_MASTER_ACTIVITY_PAYABLE_AMOUNT AS TMP_PAY_AMT  
+ WHERE      
+  ( TMP_PAY_AMT.IsCashMovement = 1 ) AND      
+  ( FedStatus = @G1_STATUS_FAILED )
+ GROUP BY   
+  CollCCYCode,BrkNbr,BrkGrpCode         
+  
+ 
+ UNION ALL
 
-		UPDATE @USVsLndAvailability 
-	 SET 
-		Default_Term_TPUID = TPUID
-	FROM
-		MTMTripartyManualEntry TBL_MTMTRI
-	 WHERE
-		( TBL_MTMTRI.BrkNbr = @BrkNbr ) AND
-		( TBL_MTMTRI.CollSchedId = @CollSchedID ) AND		
-		( TBL_MTMTRI.IsDefaultTerm = 1 )
-
-
-
-	--===============================================================================================================================================================================								
-	--Set Prepay Indicator default vs MTM Broker Maintenance MTM New Loans setup 
-	--===============================================================================================================================================================================
-	UPDATE 
-		@USVsLndAvailability
-	SET 
-		IsPrePay = CASE WHEN EXISTS ( SELECT SettlementDay 
-									  FROM #TMP_DEFPREPAY_MTM_NEW_LOANS AS TMP_DEF_PREPAY_MTMNEWLN
-								   	  WHERE TMP_DEF_PREPAY_MTMNEWLN.SettlementDay = TMTMBRK.MTMNewLoans ) THEN 1 
-						ELSE 0 
-						END
-	FROM 
-		MTMBroker AS TMTMBRK
-	WHERE 
-		( BrkNbr = @BrkNbr ) AND 
-		( ISNULL(TMTMBRK.IsDeleted, 0) = 0 ) AND  
-		( @BussDate BETWEEN TMTMBRK.EffectiveDateBegin AND TMTMBRK.EffectiveDateEnd )
-
-	--===============================================================================================================================================================================
-	--Set Prepay Indicator default vs MTM Broker Maintenance Loan Country Exception setup 
-	--===============================================================================================================================================================================
-	UPDATE 
-		@USVsLndAvailability
-	SET 
-		IsPrePay = CASE WHEN EXISTS ( SELECT SettlementDay 
-									  FROM #TMP_DEFPREPAY_MTM_LNCTRY AS TMP_DEF_PREPAY_MTMLNCTRY
-									  WHERE TMP_DEF_PREPAY_MTMLNCTRY.SettlementDay = TLCE.SettlementDays ) THEN 1 
-						ELSE 0 
-						END
-	FROM 
-		@USVsLndAvailability AS TMP_AVAIL
-		INNER JOIN MTMBrokerLoanCountryException AS TLCE  
-			ON  
-				( TLCE.BrkNbr = @BrkNbr ) AND 
-			    ( TMP_AVAIL.CcyCode = TLCE.LoanExcepCCY ) AND 
-				( ISNULL(TLCE.IsDeleted, 0) = 0 ) AND  
-				( @BussDate BETWEEN TLCE.EffectiveDateBegin AND TLCE.EffectiveDateEnd ) 
-	WHERE 
-		( IsPrepay = 0 ) 
-
-	--===============================================================================================================================================================================
-
-	-- Select data to show on screen
 	SELECT 
-		@BussDate AsOfDate,
-		'<nobr>' + ISOCountry + '</nobr>' Market,
-		TickSymb,
-		SecID,
-		CUSIP,
-		SEDOL,
-		ISIN,
-		SecCode,
-		BucketSecType,
-		--DateEX, --CONVERT(VARCHAR(10),LoanBasDtl.DateRecord,101) RecordDate,
-		DateEX,
-		RecordDate, 
-		--RecordDate, 
-		DivRate,
-		SecurityDesc1 SecurityName,
-		SecurityDesc2,
-		CcyCode,
-		PriceBaseCurrency,
-		--Price as org,
-		CASE @BucketSecType WHEN 'FI' THEN dbo.f_Get_FI_PriceRounded(Price) ELSE Price END  Price, -- Price
-		0 DivYield, -- need to calcultate
-		CASE WHEN FxRate > 0 THEN CONVERT(DECIMAL (19,8), 1/FxRate) ELSE 0 END FxRate,
-		TotalHolding,
-		USOnLoan,
-		LdnOnLoan,
-		TotalOnLoan,
-		USTraderLendable,
-		LdnTraderLendable,
-		TotalTraderLendable,
-		TotalTraderLendableAfterAllRest,
-		UnitsAvailToLend TraderLendable,
-		USBrokerLendable, 
-		LdnBrokerLendable, 
-		TotalBrokerLendable,
-		TotalBrokerLendableAfterAllRest,
-		UnitsAvailToLendRest BrokerLendable,
-		CONVERT(INT,0) BulkNbr, 
-		CONVERT(INT,0) VersionNbr,
-		CONVERT(DECIMAL,0) DivRate,
-		CONVERT(BIGINT,0) FaceAmount,
-		CONVERT(DECIMAL,0) RebateRate,
-		CONVERT(BIGINT,0) BasketMarketCap,
-		CONVERT(DECIMAL,0) AllocationPerc,
-		CONVERT(DECIMAL,0) Principal,
-		'' ProductCategory, 
-		'' ProductCategoryLoanType,
-		'' ProductCategoryLoanDuration,
-		'' SettlementDate, 
-		'' TermDate, 
-		CONVERT(DECIMAL,0) STTLevel, 
-		'' STTEndDate, 
-		CONVERT(DECIMAL,0) STTDivRate,
-		''ScripEndDate,
-		'' ErrorMessage,
-		'' Remarks,
-		'' GotoRemarks,
-		CONVERT(INT,0) LIBORRate,
-		CONVERT(DECIMAL,0) GotoRepoRate,
-		CONVERT(DECIMAL,0) GotoSTTLevel,
-		CONVERT(DECIMAL,0) GotoSTTDivRate,
-		'' GotoProductCategoryLoanType,
-		'' GotoProductCategoryLoanDuration,
-		'' GotoScripEndDate,
-		'' GotoSTTEndDate,
-		'' GotoTermDate,
-		'' ResetDate,
-		'' GotoProductCategory,
-		CONVERT(INT,0) BasketNbr,
-		'' ASECheck,
-		'' UseTraderLendable,
-		'' UseAmount,
-		'' as DesiredSTTLevel,
-		'' as IsProjectedDividend,
-		CONVERT(DECIMAL,NULL) as ProjectedDividendAmount,
-		'' as ISOCountry,
-		@ErrorRowSeq RowSeq,
-		'' as DivRateForAlloc,
-		IsBlocked = dbo.f_IsSecurityBlocked (SecID,@BussDate),
-		0 AS isQtyGreaterThanBrkLendable	,
-		Is_DedicatedMarginCollateral_FISecurity ,
-		Is_FISecurity_Matured ,
-		Default_Open_TPUID AS TPUID,
-		Default_Open_TPUID,		
-		Default_Term_TPUID,
-		IsPrePay 
+		SectionID = @FAILS_SECTIONID,
+		[Description] = PrincipalShortName + @NEW_RET_SUFFIX ,
+		AcctGrpID = 0,
+		AcctGrpName = '',						
+		BrkNbr = '',
+		BrkGrpCode = '',			
+		DepoInd = '',
+		ShowPaymentApproval = CASE WHEN SUM(TMP_PAY_AMT_OPS.FailedNetExchange) < 0 THEN 1 ELSE 0 END,
+		ShowMoneyWire =		  CASE WHEN SUM(TMP_PAY_AMT_OPS.FailedNetExchange) < 0 THEN 1 ELSE 0 END,
+		ProjectedReceivableFrom = 0,
+		ProjectedPayableTo = 0,
+		SettledReceivableFrom = SUM(CASE WHEN TMP_PAY_AMT_OPS.FailedNetExchange < 0 THEN TMP_PAY_AMT_OPS.FailedNetExchange ELSE 0 END),
+		SettledPayableTo = SUM(CASE WHEN TMP_PAY_AMT_OPS.FailedNetExchange > 0 THEN TMP_PAY_AMT_OPS.FailedNetExchange ELSE 0 END),
+		Remarks = 'Fail',
+		PrincipalShortName,
+		ProductId,
+		CollCCYCode = TMP_PAY_AMT_OPS.CollCCYCode  
 	FROM 
-		@USVsLndAvailability 
-	ORDER BY 
-		RecordDate DESC
+		#TMP_OPERATION_SHEET_PAYABLE_AMOUNT AS TMP_PAY_AMT_OPS
+	WHERE  		
+		( TMP_PAY_AMT_OPS.IsCashMovement = 1 ) AND
+		( EuroclearStatus = @G1_STATUS_FAILED ) AND 
+		( TMP_PAY_AMT_OPS.AcctGrpName IS NOT NULL ) AND
+		(PrincipalShortName IS NOT NULL OR PrincipalShortName <> '') AND
+		(ProductId IS NOT NULL OR ProductId <> 0)
+	GROUP BY 
+		CollCCYCode,  
+		PrincipalShortName,
+		ProductId		  
+
+	UNION ALL
+
+	SELECT 
+		SectionID = @FAILS_SECTIONID,
+		Description = BrkNbr + @NEW_RET_SUFFIX,	
+		AcctGrpID = 0,
+		AcctGrpName = '',				
+		BrkNbr = TMP_PAY_AMT_OPS.BrkNbr,
+		BrkGrpCode = TMP_PAY_AMT_OPS.BrkGrpCode,			
+		DueToAccount = '',		
+		ShowPaymentApproval = 0,
+		ShowMoneyWire = 0,
+		ProjectedReceivableFrom = 0,
+		ProjectedPayableTo = 0,
+		SettledReceivableFrom = SUM(CASE WHEN TMP_PAY_AMT_OPS.FailedNetExchange > 0 THEN TMP_PAY_AMT_OPS.FailedNetExchange ELSE 0 END),
+		SettledPayableTo = SUM(CASE WHEN TMP_PAY_AMT_OPS.FailedNetExchange < 0 THEN TMP_PAY_AMT_OPS.FailedNetExchange ELSE 0 END),
+		Remarks='',
+		PrincipalShortName = '',
+		ProductId = 0,
+		CollCCYCode = TMP_PAY_AMT_OPS.CollCCYCode  
+	FROM 
+		#TMP_OPERATION_SHEET_PAYABLE_AMOUNT AS TMP_PAY_AMT_OPS
+	WHERE  		
+		( TMP_PAY_AMT_OPS.IsCashMovement = 1 ) AND				
+		( EuroclearStatus = @G1_STATUS_FAILED )
+	GROUP BY 
+		CollCCYCode,BrkNbr,BrkGrpCode
+
+ /*-------------------------------Triparty Euroclear------------------------------*/   
+ INSERT INTO #TMP_PAYMENT_SUMMARY  
+ (  
+  SectionID,  
+  Description,  
+  AcctGrpID,  
+  AcctGrpName,  
+  BrkNbr,  
+  BrkGrpCode,  
+  SecCodes,  
+  DueToAccount,    
+  ShowPaymentApproval,  
+  ShowMoneyWire,  
+  ProjectedReceivableFrom,  
+  ProjectedPayableTo,  
+  SettledReceivableFrom,  
+  SettledPayableTo,  
+  Remarks,
+  CollCCYCode  
+ )  
+ SELECT   
+  SectionID,  
+  Description = CASE WHEN ( ISNULL(TMP_PAY_AMT.TPUID, '') <> '' ) THEN   
+           TMP_PAY_AMT.TPUID + '( ' + STUFF((SELECT DISTINCT ',' + TMP_EURO_CP.SecCode                 
+			  FROM #TMP_ACTIVITY_TP_EUROCLEAR AS TMP_EURO_CP
+              WHERE ( TMP_EURO_CP.TPUID = TMP_PAY_AMT.TPUID ) AND                      
+					( TMP_EURO_CP.SectionID = @EUROCLEAR_TRIPARTY_SECLEND_SECTIONID )
+              FOR XML PATH('')),1,1,'') + ' )'   
+        ELSE  STUFF((SELECT DISTINCT ',' + TMP_BONY_CP.SecCode                 
+			  FROM #TMP_ACTIVITY_TP_EUROCLEAR AS TMP_BONY_CP  
+              WHERE ( TMP_BONY_CP.TPUID = TMP_PAY_AMT.TPUID ) AND                      
+					( TMP_BONY_CP.SectionID = @EUROCLEAR_TRIPARTY_SECLEND_SECTIONID ) 
+              FOR XML PATH('')),1,1,'')   
+       END,     
+  AcctGrpID = 0,  
+  AcctGrpName = '',      
+  BrkNbr = '',  
+  BrkGrpCode = '',   
+  SecCodes = STUFF((SELECT DISTINCT ',' + TMP_EURO_CP.SecCode                  
+			  FROM #TMP_ACTIVITY_TP_EUROCLEAR AS TMP_EURO_CP 
+              WHERE ( TMP_EURO_CP.TPUID = TMP_PAY_AMT.TPUID ) AND                      
+					( TMP_EURO_CP.SectionID = @EUROCLEAR_TRIPARTY_SECLEND_SECTIONID ) 
+              FOR XML PATH('')),1,1,''),      
+  DueToAccount = '',    
+  ShowPaymentApproval = 0,  
+  ShowMoneyWire = 0,  
+  ProjectedReceivableFrom = SUM(CASE WHEN ProjectedNetExchange > 0 THEN ProjectedNetExchange ELSE 0 END),  
+  ProjectedPayableTo = SUM(CASE WHEN ProjectedNetExchange < 0 THEN ProjectedNetExchange ELSE 0 END),  
+  SettledReceivableFrom = SUM(CASE WHEN SettledNetExchange > 0 THEN SettledNetExchange ELSE 0 END),  
+  SettledPayableTo = SUM(CASE WHEN SettledNetExchange < 0 THEN SettledNetExchange ELSE 0 END),  
+  Remarks = '',
+  CollCCYCode = TMP_PAY_AMT.CollCCYCode 
+ FROM     
+  #TMP_ACTIVITY_TP_EUROCLEAR AS TMP_PAY_AMT  
+ GROUP BY   
+  CollCCYCode,SectionID, TPUID    
+  
+ UNION ALL  
+   
+ SELECT    
+  SectionID,  
+  Description,    
+  AcctGrpID = 0,  
+  AcctGrpName = '',      
+  BrkNbr = TP_DOM_TPUID.BrkNbr,  
+  BrkGrpCode = TP_DOM_TPUID.BrkGrpCode,   
+  SecCodes = '',     
+  DueToAccount = '',   
+  ShowPaymentApproval = CASE WHEN ( ( SettledReceivableFrom + SettledPayableTo ) > 0 ) THEN  1  
+							 ELSE 0   
+					    END,   
+  ShowMoneyWire  = CASE WHEN ( ( SettledReceivableFrom + SettledPayableTo ) > 0 ) THEN  1  
+						ELSE 0   
+				   END,  
+  ProjectedReceivableFrom = CASE WHEN ( ( ProjectedReceivableFrom + ProjectedPayableTo ) < 0 ) THEN   
+									( ProjectedReceivableFrom + ProjectedPayableTo )  
+								 ELSE 0   
+							END,  
+    
+  ProjectedPayableTo = CASE WHEN ( ( ProjectedReceivableFrom + ProjectedPayableTo ) > 0 ) THEN   
+								( ProjectedReceivableFrom + ProjectedPayableTo )  
+						    ELSE 0   
+					   END,  
+  
+  
+  SettledReceivableFrom = CASE WHEN ( ( SettledReceivableFrom + SettledPayableTo ) < 0 ) THEN   
+								   ( SettledReceivableFrom + SettledPayableTo )  
+							   ELSE 0   
+						  END,  
+  
+  SettledPayableTo = CASE WHEN ( ( SettledReceivableFrom + SettledPayableTo ) > 0 ) THEN   
+							  ( SettledReceivableFrom + SettledPayableTo )  
+						  ELSE 0   
+					 END,  
+  Remarks = 'Fund Transfer',
+  CollCCYCode 
+ FROM   
+ (  
+  SELECT   
+   SectionID,  
+   Description = CASE WHEN ( ISNULL(TMP_PAY_AMT.TPUID, '') <> '' ) THEN TMP_PAY_AMT.TPUID + '( ' + TMP_PAY_AMT.BrkNbr + ' )'  
+          ELSE TMP_PAY_AMT.BrkNbr  
+          END,    
+     
+   BrkNbr = TMP_PAY_AMT.BrkNbr,  
+   BrkGrpCode = TMP_PAY_AMT.BrkGrpCode,   
+   ProjectedReceivableFrom = SUM(CASE WHEN ProjectedNetExchange < 0 THEN ProjectedNetExchange ELSE 0 END),  
+   ProjectedPayableTo = SUM(CASE WHEN ProjectedNetExchange > 0 THEN ProjectedNetExchange ELSE 0 END),  
+   SettledReceivableFrom = SUM(CASE WHEN SettledNetExchange < 0 THEN SettledNetExchange ELSE 0 END),  
+   SettledPayableTo = SUM(CASE WHEN SettledNetExchange > 0 THEN SettledNetExchange ELSE 0 END),
+   CollCCYCode = TMP_PAY_AMT.CollCCYCode 
+  FROM        
+   #TMP_ACTIVITY_TP_EUROCLEAR AS TMP_PAY_AMT
+  GROUP BY   
+   CollCCYCode, SectionID, TPUID, TMP_PAY_AMT.BrkNbr, TMP_PAY_AMT.BrkGrpCode   
+  
+ ) AS TP_DOM_TPUID  
+  
+ /*-------------------------------INSERT FOR COUNTER PARTY PAIR-OFFS - GROUP BY CashWireCode------------------------------*/  
+ INSERT INTO #TMP_PAYMENT_SUMMARY  
+ (  
+  SectionID,  
+  Description,  
+  AcctGrpID,  
+  AcctGrpName,  
+  BrkNbr,  
+  BrkGrpCode,  
+  DueToAccount,     
+  ShowPaymentApproval,  
+  ShowMoneyWire,  
+  ProjectedReceivableFrom,  
+  ProjectedPayableTo,  
+  SettledReceivableFrom,  
+  SettledPayableTo,  
+  Remarks,  
+  CashWireCode,  
+  BrkGrpID,
+  CollCCYCode  
+ )  
+ SELECT   
+  SectionID,  
+  Description = LTRIM(RTRIM(STUFF(( SELECT ' , ' + Description  
+         FROM #TMP_CP_PAIROFF CP_PAIROFF  
+         WHERE (ISNULL(TMP_CP_PAIROFF.CashWireCode,'') = ISNULL(CP_PAIROFF.CashWireCode,''))   
+         FOR XML PATH('')),2,1,''))),          
+  AcctGrpID = 0,  
+  AcctGrpName = '',      
+  BrkNbr =  '',  
+  BrkGrpCode = '',     
+  DueToAccount = '',    
+  ShowPaymentApproval = CASE WHEN( SUM(SettledPayableTo) < 0) THEN  1   
+           ELSE 0   
+           END,  
+  ShowMoneyWire =    CASE WHEN(SUM(SettledPayableTo) < 0 ) THEN 1   
+           ELSE 0   
+           END,  
+  ProjectedReceivableFrom =  CASE WHEN ( SUM(ABS(ProjectedPayableTo)) - SUM(ABS(ProjectedReceivableFrom)) ) < 0 THEN ( SUM(ABS(ProjectedPayableTo)) - SUM(ABS(ProjectedReceivableFrom)) )   
+          ELSE 0   
+          END,  
+  ProjectedPayableTo =  CASE WHEN ( SUM(ABS(ProjectedPayableTo)) - SUM(ABS(ProjectedReceivableFrom)) ) > 0 THEN ( SUM(ABS(ProjectedPayableTo)) - SUM(ABS(ProjectedReceivableFrom)) )   
+           ELSE 0   
+           END,  
+    
+  SettledReceivableFrom =  CASE WHEN ( SUM(ABS(SettledPayableTo)) - SUM(ABS(SettledReceivableFrom)) ) < 0 THEN ( SUM(ABS(SettledPayableTo)) - SUM(ABS(SettledReceivableFrom)) )   
+           ELSE 0   
+           END,  
+    
+  SettledPayableTo =  CASE WHEN ( SUM(ABS(SettledPayableTo)) - SUM(ABS(SettledReceivableFrom)) ) > 0 THEN ( SUM(ABS(SettledPayableTo)) - SUM(ABS(SettledReceivableFrom)) )   
+            ELSE 0   
+         END,   
+  Remarks = @PAIR_OFF_SUFFIX,  
+  CashWireCode = TMP_CP_PAIROFF.CashWireCode,  
+  BrkGrpID = TMP_CP_PAIROFF.BrkGrpID,
+  CollCCYCode = TMP_CP_PAIROFF.CollCCYCode
+ FROM   
+  #TMP_CP_PAIROFF AS TMP_CP_PAIROFF  
+ GROUP BY   
+  CollCCYCode,SectionID,CashWireCode,BrkGrpID  
+  
+
+ INSERT INTO #TMP_PAYMENT_SUMMARY  
+ (  
+  SectionID,  
+  Description,  
+  AcctGrpID,  
+  AcctGrpName,  
+  BrkNbr,  
+  BrkGrpCode,  
+  DueToAccount,   
+  SecCodes,   
+  ShowPaymentApproval,  
+  ShowMoneyWire,  
+  ProjectedReceivableFrom,  
+  ProjectedPayableTo,  
+  SettledReceivableFrom,  
+  SettledPayableTo,
+  CollCCYCode  
+ )  
+ SELECT       
+  SectionID = @INTERNAL_REPO_SECTION_DATAID,
+  Description =  BrkNbr + '(' + SecCodes  
+        + ' )' +  (CASE WHEN Category = @NEW_OR_RET THEN @NEW_RET_SUFFIX ELSE ( ' -  ' + @PAIR_OFF_SUFFIX ) END) ,  
+  AcctGrpID = 0,  
+  AcctGrpName = '',       
+  BrkNbr,  
+  BrkGrpCode,       
+  DueToAccount = @EURO_DEPOIND, 
+  SecCodes,  
+  ShowPaymentApproval = 0,  
+  ShowMoneyWire = 0,  
+  ProjectedReceivableFrom = CASE WHEN Category = @NEW_OR_RET THEN ProjectedReceivableFrom   
+            ELSE( CASE WHEN ( ProjectedReceivableFrom + ProjectedPayableTo) > 0  
+              THEN ( ProjectedReceivableFrom + ProjectedPayableTo)   
+              ELSE 0 END )   
+            END,  
+    
+  ProjectedPayableTo = CASE WHEN Category = @NEW_OR_RET THEN ProjectedPayableTo   
+          ELSE ( CASE WHEN ( ProjectedReceivableFrom + ProjectedPayableTo) < 0  
+             THEN  ( ProjectedReceivableFrom + ProjectedPayableTo)   
+             ELSE 0   
+             END )   
+          END,  
+    
+  SettledReceivableFrom = CASE WHEN Category = @NEW_OR_RET THEN SettledReceivableFrom   
+          ELSE ( CASE WHEN ( SettledReceivableFrom + SettledPayableTo) > 0   
+             THEN ( SettledReceivableFrom + SettledPayableTo)  
+             ELSE 0   
+             END )   
+             END,          
+    
+  SettledPayableTo = CASE WHEN Category = @NEW_OR_RET THEN SettledPayableTo   
+        ELSE ( CASE WHEN ( SettledReceivableFrom + SettledPayableTo) < 0   
+           THEN ( SettledReceivableFrom + SettledPayableTo)   
+           ELSE 0   
+           END )   
+        END,
+  CollCCYCode  
+ FROM  
+ (  
+  SELECT  
+   ProjectedReceivableFrom = SUM(CASE WHEN TMP_PAY_AMT.ProjectedNetExchange > 0 THEN ProjectedNetExchange   
+              ELSE 0   
+              END),  
+  
+   ProjectedPayableTo = SUM(CASE WHEN TMP_PAY_AMT.ProjectedNetExchange < 0 THEN TMP_PAY_AMT.ProjectedNetExchange   
+            ELSE 0   
+            END),  
+     
+   SettledReceivableFrom = SUM(CASE WHEN TMP_PAY_AMT.SettledNetExchange > 0 THEN TMP_PAY_AMT.SettledNetExchange   
+            ELSE 0   
+            END),  
+     
+   SettledPayableTo = SUM(CASE WHEN TMP_PAY_AMT.SettledNetExchange < 0 THEN TMP_PAY_AMT.SettledNetExchange   
+          ELSE 0   
+          END),  
+   TMP_PAY_AMT.BrkNbr,  
+   TMP_PAY_AMT.BrkGrpCode,  
+   SecCodes = STUFF((SELECT DISTINCT ' / '+ TMP_PAY_AMT_SECCODE.SecCode   
+         FROM #TMP_MASTER_ACTIVITY AS TMP_PAY_AMT_SECCODE  
+         WHERE TMP_PAY_AMT_SECCODE.BrkNbr=TMP_PAY_AMT.BrkNbr AND           
+         ( CASE WHEN TMP_PAY_AMT_SECCODE.Category IN ( @NEW_CATEGORY, @RET_CATEGORY) THEN @NEW_OR_RET   
+             ELSE TMP_PAY_AMT_SECCODE.Category   
+             END ) = ( CASE WHEN TMP_PAY_AMT.Category IN ( @NEW_CATEGORY, @RET_CATEGORY) THEN @NEW_OR_RET   
+              ELSE TMP_PAY_AMT.Category   
+              END )   
+         AND  
+         ( TMP_PAY_AMT_SECCODE.TradeType = @BILATERAL_REPO_TRADETYPE )
+         FOR XML PATH('')),2,1,''),     
+   Category = (CASE WHEN Category IN ( @NEW_CATEGORY, @RET_CATEGORY) THEN @NEW_OR_RET ELSE Category END),
+   CollCCYCode = TMP_PAY_AMT.CollCCYCode  
+  FROM   
+   #TMP_MASTER_ACTIVITY_PAYABLE_AMOUNT AS TMP_PAY_AMT  
+  
+  WHERE         
+   ( TradeType IN (@BILATERAL_REPO_TRADETYPE) ) AND  
+   ( Category IN (@NEW_CATEGORY, @RET_CATEGORY, @PAIROFF_CATEGORY) )
+  GROUP BY   
+   CollCCYCode,BrkNbr,BrkGrpCode,(CASE WHEN Category IN ( @NEW_CATEGORY, @RET_CATEGORY) THEN @NEW_OR_RET ELSE Category END)  
+ ) AS DTC   
+     
+  /*------    
+   Internal repo will always display line items for no activity on dashboard------------------*/  
+ IF NOT EXISTS(SELECT SectionID FROM #TMP_PAYMENT_SUMMARY WHERE SectionID = @EURO_SETTLEMENT_SECTIONID AND CollCCYCode = @Currency)   
+ BEGIN  
+  INSERT INTO #TMP_PAYMENT_SUMMARY  
+  (  
+   SectionID,  
+   Description,  
+   AcctGrpID,  
+   AcctGrpName,  
+   BrkNbr,  
+   BrkGrpCode,  
+   DueToAccount,    
+   ShowPaymentApproval,  
+   ShowMoneyWire,  
+   ProjectedReceivableFrom,  
+   ProjectedPayableTo,  
+   SettledReceivableFrom,  
+   SettledPayableTo,
+   CollCCYCode  
+  )  
+  SELECT   
+   SectionID = @INTERNAL_REPO_SECTIONID,   
+   [Description] =  @NO_ACTIVITY + ' (' + @NO_ACTIVITY_EURO_DEPOIND + ')',  
+   AcctGrpID = 0,  
+   AcctGrpName = '',     
+   BrkNbr = '',  
+   BrkGrpCode = '',       
+   DueToAccount = @EURO_DEPOIND,     
+   ShowPaymentApproval = 0,  
+   ShowMoneyWire = 0,  
+   ProjectedReceivableFrom = 0,  
+   ProjectedPayableTo = 0,  
+   SettledReceivableFrom = 0,  
+   SettledPayableTo = 0,
+   CollCCYCode = @Currency   
+ END  
+ ELSE  
+ BEGIN  
+  INSERT INTO #TMP_PAYMENT_SUMMARY  
+  (  
+   SectionID,  
+   Description,  
+   AcctGrpID,  
+   AcctGrpName,  
+   BrkNbr,  
+   BrkGrpCode,  
+   DueToAccount,    
+   ShowPaymentApproval,  
+   ShowMoneyWire,  
+   ProjectedReceivableFrom,  
+   ProjectedPayableTo,  
+   SettledReceivableFrom,  
+   SettledPayableTo,  
+   Remarks,
+   CollCCYCode   
+  )  
+  SELECT   
+   SectionID = @INTERNAL_REPO_SECTIONID,   
+	[Description] = (  
+       CASE WHEN                    
+       (  
+        CASE WHEN (SUM(ABS(SettledPayableTo)) > SUM(ABS(SettledReceivableFrom))) THEN   
+         (SUM(ABS(SettledPayableTo)) - SUM(ABS(SettledReceivableFrom))) ELSE 0 END  
+       ) = 0         
+       THEN   
+       @INTERNAL_REPO_DUE_TO_DEUTSCHE  
+       ELSE  
+       @INTERNAL_REPO_DUE_TO_EUROCLEAR END  
+      ),  
+   AcctGrpID = 0,  
+   AcctGrpName = '',     
+   BrkNbr = '',  
+   BrkGrpCode = '',     
+   DueToAccount = @EURO_DEPOIND,     
+   ShowPaymentApproval = 0,  
+   ShowMoneyWire = 0,  
+   ProjectedReceivableFrom = CASE WHEN (SUM(ABS(ProjectedPayableTo)) > SUM(ABS(ProjectedReceivableFrom))) THEN   
+         (SUM(ABS(ProjectedPayableTo)) - SUM(ABS(ProjectedReceivableFrom))) ELSE 0 END,  
+   ProjectedPayableTo = CASE WHEN (SUM(ABS(ProjectedReceivableFrom)) > SUM(ABS(ProjectedPayableTo))) THEN   
+         (SUM(ABS(ProjectedReceivableFrom)) - SUM(ABS(ProjectedPayableTo))) ELSE 0 END,  
+   SettledReceivableFrom = CASE WHEN (SUM(ABS(SettledPayableTo)) > SUM(ABS(SettledReceivableFrom))) THEN   
+         (SUM(ABS(SettledPayableTo)) - SUM(ABS(SettledReceivableFrom))) ELSE 0 END,  
+   SettledPayableTo =  CASE WHEN (SUM(ABS(SettledReceivableFrom)) > SUM(ABS(SettledPayableTo))) THEN   
+         (SUM(ABS(SettledReceivableFrom)) - SUM(ABS(SettledPayableTo))) ELSE 0 END,  
+   Remarks = 'Fund Transfer',
+   CollCCYCode  
+  FROM   
+   #TMP_PAYMENT_SUMMARY  
+  WHERE  
+   SectionID = @EURO_SETTLEMENT_SECTIONID
+  GROUP BY 
+   CollCCYCode 
+ END  
 
 
+ -- FOR RECON   
+ IF NOT EXISTS (SELECT 1 FROM #TMP_PAYMENT_SUMMARY WHERE SectionID = @EUROCLEAR_TRIPARTY_SECLEND_SECTIONID AND CollCCYCode = @Currency)
+ BEGIN
+  INSERT INTO #TMP_PAYMENT_SUMMARY  
+  (  
+   SectionID,  
+   Description,  
+   AcctGrpID,  
+   AcctGrpName,  
+   BrkNbr,  
+   BrkGrpCode,  
+   DueToAccount,    
+   ShowPaymentApproval,  
+   ShowMoneyWire,  
+   ProjectedReceivableFrom,  
+   ProjectedPayableTo,  
+   SettledReceivableFrom,  
+   SettledPayableTo,  
+   Remarks,
+   CollCCYCode 
+  )
+  SELECT  
+   SectionID = @RECONCILIATION_SECTIONID,  
+   [Description] = @EUROCLEAR_TRIPARTY_SECTION_VAL, 
+   AcctGrpID = 0,  
+   AcctGrpName = '',     
+   BrkNbr = '',  
+   BrkGrpCode = '',    
+   DueToAccount = '',  
+   ShowPaymentApproval = 0,  
+   ShowMoneyWire = 0,  
+   ProjectedReceivableFrom = 0,  
+   ProjectedPayableTo = 0,
+   SettledReceivableFrom = 0,
+   SettledPayableTo = 0,
+   Remarks = '',
+   CollCCYCode = @Currency
+ END
+ ELSE
+ BEGIN
+  INSERT INTO #TMP_PAYMENT_SUMMARY  
+  (  
+   SectionID,  
+   Description,  
+   AcctGrpID,  
+   AcctGrpName,  
+   BrkNbr,  
+   BrkGrpCode,  
+   DueToAccount,    
+   ShowPaymentApproval,  
+   ShowMoneyWire,  
+   ProjectedReceivableFrom,  
+   ProjectedPayableTo,  
+   SettledReceivableFrom,  
+   SettledPayableTo,  
+   Remarks,
+   CollCCYCode 
+  )  
+  SELECT  
+   SectionID = @RECONCILIATION_SECTIONID,  
+   [Description] = @EUROCLEAR_TRIPARTY_SECTION_VAL, 
+   AcctGrpID = 0,  
+   AcctGrpName = '',     
+   BrkNbr = '',  
+   BrkGrpCode = '',    
+   DueToAccount = '',  
+   ShowPaymentApproval = 0,  
+   ShowMoneyWire = 0,  
+   ProjectedReceivableFrom = SUM(ABS(ProjectedReceivableFrom)),  
+   ProjectedPayableTo = SUM(ABS(ProjectedPayableTo)),  
+   SettledReceivableFrom = SUM(ABS(SettledReceivableFrom)),  
+   SettledPayableTo = SUM(ABS(SettledPayableTo)),  
+   Remarks = '',
+   CollCCYCode
+  FROM  
+    #TMP_PAYMENT_SUMMARY  
+  WHERE  
+   SectionID = @EUROCLEAR_TRIPARTY_SECLEND_SECTIONID
+  GROUP BY
+   CollCCYCode
+ END
 
+  --UNION  
+ IF NOT EXISTS (SELECT 1 FROM #TMP_PAYMENT_SUMMARY WHERE SectionID = @FAILS_SECTIONID AND CollCCYCode = @Currency)
+ BEGIN
+  INSERT INTO #TMP_PAYMENT_SUMMARY  
+   (  
+    SectionID,  
+    Description,  
+    AcctGrpID,  
+    AcctGrpName,  
+    BrkNbr,  
+    BrkGrpCode,  
+    DueToAccount,    
+    ShowPaymentApproval,  
+    ShowMoneyWire,  
+    ProjectedReceivableFrom,  
+    ProjectedPayableTo,  
+    SettledReceivableFrom,  
+    SettledPayableTo,  
+    Remarks,
+    CollCCYCode   
+   )
+  SELECT  
+   SectionID = @RECONCILIATION_SECTIONID,  
+   [Description] = @RECON_FAIL,  
+   AcctGrpID = 0,  
+   AcctGrpName = '',     
+   BrkNbr = '',  
+   BrkGrpCode = '',    
+   DueToAccount = '',  
+   ShowPaymentApproval = 0,  
+   ShowMoneyWire = 0,  
+   ProjectedReceivableFrom = 0,  
+   ProjectedPayableTo = 0,  
+   SettledReceivableFrom = 0,
+   SettledPayableTo = 0,
+   Remarks = '',
+   CollCCYCode = @Currency
+ END
+ ELSE
+ BEGIN
+  INSERT INTO #TMP_PAYMENT_SUMMARY  
+   (  
+    SectionID,  
+    Description,  
+    AcctGrpID,  
+    AcctGrpName,  
+    BrkNbr,  
+    BrkGrpCode,  
+    DueToAccount,    
+    ShowPaymentApproval,  
+    ShowMoneyWire,  
+    ProjectedReceivableFrom,  
+    ProjectedPayableTo,  
+    SettledReceivableFrom,  
+    SettledPayableTo,  
+    Remarks,
+    CollCCYCode   
+   )
+  SELECT  
+   SectionID = @RECONCILIATION_SECTIONID,  
+   [Description] = @RECON_FAIL,  
+   AcctGrpID = 0,  
+   AcctGrpName = '',     
+   BrkNbr = '',  
+   BrkGrpCode = '',    
+   DueToAccount = '',  
+   ShowPaymentApproval = 0,  
+   ShowMoneyWire = 0,  
+   ProjectedReceivableFrom = 0,  
+   ProjectedPayableTo = 0,  
+   SettledReceivableFrom = SUM(ABS(SettledReceivableFrom)),  
+   SettledPayableTo = SUM(ABS(SettledPayableTo)),  
+   Remarks = '',
+   CollCCYCode
+  FROM  
+  #TMP_PAYMENT_SUMMARY
+  WHERE  
+   SectionID = @FAILS_SECTIONID  
+  GROUP BY
+   CollCCYCode 
+ END
 
+ --UNION  
+ INSERT INTO #TMP_PAYMENT_SUMMARY  
+ (  
+  SectionID,  
+  Description,  
+  AcctGrpID,  
+  AcctGrpName,  
+  BrkNbr,  
+  BrkGrpCode,  
+  DueToAccount,    
+  ShowPaymentApproval,  
+  ShowMoneyWire,  
+  ProjectedReceivableFrom,  
+  ProjectedPayableTo,  
+  SettledReceivableFrom,  
+  SettledPayableTo,  
+  Remarks,
+  CollCCYCode 
+ )
+ SELECT  
+  SectionID = @RECONCILIATION_SECTIONID,  
+  [Description] = @RECON_LENDING_ACCOUNT,  
+  AcctGrpID = 0,  
+  AcctGrpName = '',      
+  BrkNbr = '',  
+  BrkGrpCode = '',    
+  DueToAccount = '',  
+  ShowPaymentApproval = 0,  
+  ShowMoneyWire = 0,  
+  ProjectedReceivableFrom = SUM( CASE WHEN  SectionID = @CUSTOMER_REPO_PAYMENT_SECTIONID THEN ABS(ProjectedReceivableFrom) ELSE 0 END  +   
+          CASE WHEN SectionID = @INTERNAL_REPO_SECTIONID THEN ABS(ProjectedPayableTo) ELSE 0 END +  
+          CASE WHEN SectionID = @CUSTOMER_CP_PAIROFF_SECTIONID THEN ABS(ProjectedReceivableFrom) ELSE 0 END ),  
+  ProjectedPayableTo = SUM( CASE WHEN  SectionID = @CUSTOMER_REPO_PAYMENT_SECTIONID THEN ABS(ProjectedPayableTo) ELSE 0 END  +   
+          CASE WHEN SectionID = @INTERNAL_REPO_SECTIONID THEN ABS(ProjectedReceivableFrom) ELSE 0 END +  
+          CASE WHEN SectionID = @CUSTOMER_CP_PAIROFF_SECTIONID THEN ABS(ProjectedPayableTo) ELSE 0 END ),  
+  SettledReceivableFrom = SUM( CASE WHEN  SectionID = @CUSTOMER_REPO_PAYMENT_SECTIONID THEN ABS(SettledReceivableFrom) ELSE 0 END  +   
+          CASE WHEN SectionID = @INTERNAL_REPO_SECTIONID THEN ABS(SettledPayableTo) ELSE 0 END +  
+          CASE WHEN SectionID = @CUSTOMER_CP_PAIROFF_SECTIONID THEN ABS(SettledReceivableFrom) ELSE 0 END ),  
+  SettledPayableTo = SUM( CASE WHEN  SectionID = @CUSTOMER_REPO_PAYMENT_SECTIONID THEN ABS(SettledPayableTo) ELSE 0 END  +   
+          CASE WHEN SectionID = @INTERNAL_REPO_SECTIONID THEN ABS(SettledReceivableFrom) ELSE 0 END +  
+          CASE WHEN SectionID = @CUSTOMER_CP_PAIROFF_SECTIONID THEN ABS(SettledPayableTo) ELSE 0 END ),  
+    
+  Remarks = '',
+  CollCCYCode  
+ FROM  
+   #TMP_PAYMENT_SUMMARY  
+ WHERE  
+  SectionID IN( @CUSTOMER_REPO_PAYMENT_SECTIONID, @CUSTOMER_CP_PAIROFF_SECTIONID, @INTERNAL_REPO_SECTIONID)
+ GROUP BY
+  CollCCYCode 
 
-	DROP TABLE #TempSecurity
-	DROP TABLE #PendingTbl
+   
+ INSERT INTO #TMP_CASH_MOVEMENT  
+ (  
+  SectionID,  
+  SectionName,  
+  [Description],  
+  ProductID,  
+  PrincipalShortName,  
+  DebitAcct,  
+  IsNetPairOff,  
+  BrkNbr,  
+  BrkGrpCode,  
+  RecipientName,  
+  DueToAccount,  
+  SecCodes,  
+  ShowPaymentApproval,  
+  ShowMoneyWire,    
+  ProjectedReceivableFrom,  
+  ProjectedPayableTo,  
+  SettledReceivableFrom,  
+  SettledPayableTo,  
+  CashWireCode,  
+  IsApproved,    
+  ApprovedBy,  
+  MoneyWireInputBy,  
+  MoneyWireApprovedBy,  
+  Remarks,  
+  IsSent,  
+  EmailSentBy,  
+  MessageStatus,   
+  IsSignedSettledAmountMatch,
+  CollCCYCode
+ )  
+ SELECT DISTINCT  
+  SectionID  = TMP_PAY_SUM.SectionID,  
+  SectionName = TMP_DOM_VAL.[Value],  
+  SectionDescription = TMP_PAY_SUM.Description,  
+  ProductID = IIF((ISNULL( TMP_PAY_SUM.SummaryProductId , 0) <> 0), TMP_PAY_SUM.SummaryProductId, TMP_PAY_SUM.AcctGrpID),  
+  PrincipalShortName = IIF((ISNULL( TMP_PAY_SUM.SummaryPrincipalShortName , '') <> ''), TMP_PAY_SUM.SummaryPrincipalShortName, TMP_PAY_SUM.AcctGrpName),  
+  DebitAcct = CASE WHEN TMP_PAY_SUM.ShowMoneyWire = 1 THEN CASE WHEN TMP_PAY_SUM.SectionID = @EUROCLEAR_TRIPARTY_SECLEND_SECTIONID THEN @LENDING_ACCOUNT
+																WHEN TMP_PAY_SUM.Description LIKE (@DUE_TO_CUSTODY + '%') THEN @LENDING_ACCOUNT   
+																WHEN TMP_PAY_SUM.Description LIKE (@DUE_TO_LENDING + '%') THEN @CUSTODY_ACCOUNT   
+																ELSE @LENDING_ACCOUNT END  
+				   ELSE '' END,  
+  IsNetPairOff = CAST(0 AS BIT),   
+  BrkNbr = TMP_PAY_SUM.BrkNbr,  
+  BrkGrpCode = TMP_PAY_SUM.BrkGrpCode,  
+  RecipientName = CASE WHEN TMP_PAY_SUM.ShowMoneyWire = 1 THEN CASE WHEN ( TMP_PAY_SUM.Description LIKE (@DUE_TO_LENDING + '%') ) THEN @RECIPIENT_NAME_LENDING  
+																	WHEN ( TMP_PAY_SUM.Description LIKE (@DUE_TO_CUSTODY + '%') ) THEN @RECIPIENT_NAME_CUSTODY                     
+																	WHEN ( TMP_PAY_SUM.SectionID = @EUROCLEAR_TRIPARTY_SECLEND_SECTIONID AND TMP_PAY_SUM.ShowMoneyWire = 1 ) THEN @RECIPIENT_NAME_CUSTODY 
+																	WHEN ( TMP_PAY_SUM.SectionID = @CUSTOMER_CP_PAIROFF_SECTIONID AND ISNULL(TMP_PAY_SUM.SummaryPrincipalShortName, '') = '') THEN TMP_BROKER_GRP.BrkGrpName  
+															   ELSE ( CASE WHEN ISNULL(TMP_PAY_SUM.BrkNbr,'') = '' THEN TMP_PAY_SUM.SummaryPrincipalShortName ELSE TMP_BROKER.BrkName END ) END  
+				  ELSE '' END,  
+  DueToAccount,  
+  SecCodes,  
+  ShowPaymentApproval  = CAST(ShowPaymentApproval AS BIT) ,  
+  ShowMoneyWire = CAST(ShowMoneyWire AS BIT),    
+  ProjectedReceivableFrom = ProjectedReceivableFrom,  
+  ProjectedPayableTo,  
+  SettledReceivableFrom,  
+  SettledPayableTo,      
+  CashWireCode = CASE WHEN TMP_PAY_SUM.Description LIKE (@DUE_TO_LENDING + '%') THEN @CASH_WIRE_CODE_LENDING  
+					  WHEN TMP_PAY_SUM.Description LIKE (@DUE_TO_CUSTODY + '%') THEN @CASH_WIRE_CODE_CUSTODY   
+					  WHEN TMP_PAY_SUM.Description LIKE (@NO_ACTIVITY + '%') THEN ''                  
+					  WHEN ( TMP_PAY_SUM.SectionID = @EUROCLEAR_TRIPARTY_SECLEND_SECTIONID ) AND TMP_PAY_SUM.ShowMoneyWire = 1 THEN TMP_BROKER_CWCODE.CashWireCode
+					  WHEN ( TMP_PAY_SUM.SectionID = @CUSTOMER_CP_PAIROFF_SECTIONID AND ISNULL(TMP_PAY_SUM.SummaryPrincipalShortName, '') = '' ) THEN TMP_PAY_SUM.CashWireCode  
+				 ELSE ISNULL(TCMA.CashWireCode,IIF((TMP_PAY_SUM.BrkNbr <> ''), TMP_BROKER_CWCODE.CashWireCode, TMP_ACCTGRP_CWCODE.CashWireCode)) END,  
+  IsApproved,  
+  ApprovedBy = CashPaymentApprovedBy,  
+  MoneyWireInputBy,  
+  MoneyWireApprovedBy,  
+  TMP_PAY_SUM.Remarks,     
+  IsSent = ISNULL(IsSPOEmailSent, CAST(0 AS BIT)),  
+  EmailSentBy = ISNULL(EmailSentBy,''),  
+  MessageStatus = CASE WHEN ( TMP_PAY_SUM.SectionID = @RECONCILIATION_SECTIONID AND TMP_PAY_SUM.Description <> @RECON_FAIL ) THEN CASE WHEN (ProjectedReceivableFrom <> SettledReceivableFrom ) OR ( ProjectedPayableTo <> SettledPayableTo)  THEN 'WARNING: Projected not matching to Actual'   
+																																  ELSE '' END  
+				  ELSE '' END,         
+  IsSignedSettledAmountMatch = CASE WHEN ( TCMA.ApprovedPayableFrom IS NOT NULL ) AND ( TMP_PAY_SUM.SettledReceivableFrom != 0 ) AND ( CONVERT(DECIMAL(17,2),TMP_PAY_SUM.SettledReceivableFrom) != TCMA.ApprovedPayableFrom ) THEN 0  
+									WHEN ( TCMA.ApprovedPayableTo IS NOT NULL ) AND ( TMP_PAY_SUM.SettledPayableTo != 0 ) AND ( CONVERT(DECIMAL(17,2),TMP_PAY_SUM.SettledPayableTo) != TCMA.ApprovedPayableTo ) THEN 0  
+							   ELSE 1 END,
+  CollCCYCode = TMP_PAY_SUM.CollCCYCode
+ FROM   
+  #TMP_PAYMENT_SUMMARY AS TMP_PAY_SUM  
+    
+  INNER JOIN #TMP_DOMAIN_LOOKUP_VALUE AS TMP_DOM_VAL  
+  ON   
+   ( TMP_PAY_SUM.SectionID = TMP_DOM_VAL.ValueDesc )  
+    
+  LEFT JOIN dbo.CashMovementApprovals AS TCMA
+  ON   
+   ( TCMA.AsOfDate = @AsOfDate ) AND   
+   (    ( TCMA.ProductID <> 0 AND TMP_PAY_SUM.AcctGrpID = TCMA.ProductID )   
+    OR ( TMP_PAY_SUM.Description = TCMA.Description )  
+    OR ( ISNULL(TCMA.BrkNbr,'') = '' AND  ISNULL(TMP_PAY_SUM.CashWireCode,'') = ISNULL(TCMA.CashWireCode,'') AND LTRIM(RTRIM(TMP_PAY_SUM.Description)) = LTRIM(RTRIM(TCMA.Description)))  
+   ) AND     
+   ( TMP_PAY_SUM.BrkNbr = TCMA.BrkNbr) AND      
+   ( TMP_DOM_VAL.ValueDesc = TCMA.SectionID )
+  
+  LEFT JOIN #TMP_ACCTGRP_CASH_WIRE_CODE TMP_ACCTGRP_CWCODE  
+  ON  
+      ( TMP_ACCTGRP_CWCODE.CashWirePrincipalShortName = TMP_PAY_SUM.SummaryPrincipalShortName ) AND  
+   ( TMP_ACCTGRP_CWCODE.ProductID = TMP_PAY_SUM.SummaryProductId )  
+    
+  LEFT JOIN #TMP_BROKER_CASH_WIRE_CODE AS TMP_BROKER_CWCODE  
+  ON  
+   ( TMP_BROKER_CWCODE.BrkNbr = TMP_PAY_SUM.BrkNbr )  
+   
+  LEFT JOIN #TMP_BROKER AS TMP_BROKER  
+  ON  
+   ( ISNULL(TMP_PAY_SUM.BrkNbr,'') = TMP_BROKER.BrkNbr )  
+  
+  LEFT JOIN #TMP_BROKER_GROUP AS TMP_BROKER_GRP  
+  ON  
+   ( ISNULL(TMP_PAY_SUM.BrkGrpID,'') = ISNULL(TMP_BROKER_GRP.BrkGrpID, '') )   
+   
+  
+ SELECT  
+  SectionID,   
+  SectionName,  
+  Description = LTRIM(RTRIM(Description)),  
+  ProductID,  
+  PrincipalShortName,  
+  DebitAcct,  
+  IsNetPairOff,  
+  BrkNbr,  
+  BrkGrpCode,  
+  RecipientName,  
+  DueToAccount,  
+  ShowPaymentApproval,  
+  ShowMoneyWire,  
+  SecCodes,    
+  ProjectedReceivableFrom =  ABS(ISNULL(ProjectedReceivableFrom,0)),  
+  ProjectedPayableTo = ABS(ISNULL(ProjectedPayableTo,0)),  
+  SettledReceivableFrom = ABS(ISNULL(SettledReceivableFrom,0)) ,  
+  SettledPayableTo = ABS(ISNULL(SettledPayableTo,0)),  
+  CashWireCode = ISNULL(CashWireCode,''),  
+  IsApproved = CAST(ISNULL(IsApproved,0) AS BIT),    
+  ApprovedBy,  
+  MoneyWireInputBy,  
+  MoneyWireApprovedBy,  
+  Remarks = ISNULL(Remarks,''),  
+  IsSent,  
+  EmailSentBy,  
+  MessageStatus,  
+  IsSignedSettledAmountMatch  
+ FROM   
+  #TMP_CASH_MOVEMENT  
+ WHERE
+  CollCCYCode = @Currency 
+ ORDER BY   
+  SectionID, PrincipalShortName DESC   
+   
+  
+ SELECT   
+  CAST(ValueDesc AS INT) AS SectionID,  
+  [Value] AS SectionName  
+ FROM  
+  #TMP_DOMAIN_LOOKUP_VALUE  
+ ORDER BY
+  SectionID
+
+	
+  SELECT 
+  	  CurrSetup.CCYCode AS Currency, 
+  	  ISNULL(SUM(CASE WHEN NULLIF(LTRIM(RTRIM(CashMovement.MoneyWireApprovedBy)), '') IS NULL AND CashMovement.ShowMoneyWire = 1 THEN 1 ELSE 0 END), 0) AS MoneyWiresToBeApprovedCount, 
+  	  ISNULL(SUM(CASE WHEN NULLIF(LTRIM(RTRIM(CashMovement.MoneyWireInputBy)), '') IS NULL AND CashMovement.ShowMoneyWire = 1 THEN 1 ELSE 0 END), 0) AS MoneyWiresToBeInputCount, 
+  	  ISNULL(SUM(CASE WHEN NULLIF(LTRIM(RTRIM(CashMovement.ApprovedBy)), '') IS NULL AND CashMovement.ShowPaymentApproval = 1 THEN 1 ELSE 0 END), 0) AS TransactionsToBeApprovedCount 
+  FROM 
+  	  DBO.RepoCurrencySetup CurrSetup
+  LEFT JOIN 
+  	  #TMP_CASH_MOVEMENT AS CashMovement 
+  ON 
+  	  CurrSetup.CCYCode = CashMovement.CollCCYCode
+  WHERE
+  	  CurrSetup.SettlementLocationID = @SETTLEMENTLOCATION_EUROCLEAR
+  GROUP BY 
+  	  CurrSetup.CCYCode
+  ORDER BY
+  	  Currency DESC;
+	
+  DROP TABLE #TMP_BROKER     
+  DROP TABLE #TMP_BROKER_GROUP      
+  DROP TABLE #TMP_PAYMENT_SUMMARY    
+  DROP TABLE #TMP_ACCTGRP_CASH_WIRE_CODE     
+  DROP TABLE #TMP_BROKER_CASH_WIRE_CODE    
+  DROP TABLE #TMP_DOMAIN_LOOKUP_VALUE   
+  DROP TABLE #TMP_LN_FINDER   
+  DROP TABLE #TMP_CURRENCY_RATES  
+  DROP TABLE #TMP_MASTER_ACTIVITY_PAYABLE_AMOUNT  
+  DROP TABLE #TMP_CUSTOMER_PAIROFF  
+  DROP TABLE #TMP_CP_PAIROFF  
+  DROP TABLE #TMP_ACTIVITY_TP_EUROCLEAR
+  DROP TABLE  #TMP_ACCTGRP_PRODUCTPRINCIPAL  
+  DROP TABLE #TMP_SKIPNETPAIROFF 
+  DROP TABLE #TMP_OPERATION_SHEET_PAYABLE_AMOUNT  
 END
