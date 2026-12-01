@@ -1,45 +1,2472 @@
- DECLARE @AsOfDate DATETIME, @ModifiedDate DATETIME , @ModifiedBy VARCHAR(20), @EUROCLEAR_IDENTIFIER INT = 2
- -- SELECT   
- -- @AsOfDate = SC_TRAN_DATE_YMD  
- --FROM   
- -- GLOBALONE.DBO.SYSTEM   
 
-  SET @AsOfDate = GLOBALONE.dbo.f_GetCurrentBatchDate()  
-  SET @ModifiedDate = GETDATE()
-  SET @ModifiedBy = 'SYSTEM'
 
-  --SELECT @AsOfDate, @ProcessDate
 
-  
+ALTER PROCEDURE [dbo].[p_GetOperationSheet]
+(
+	@BatchRunDate DATETIME, 
+	@DepoInd	  VARCHAR(MAX)	= NULL, 
+	@SecTypeList  VARCHAR(100) = 'EQ,FI',
+	@Identifier	  INT = 1                  --1 - Settlement Ops View, 2 - Euroclear Operations Dashboard
+)
 
-/*-------------------------------Insert Table Schema into temp table #TMP_OPERATION_SHEET -----------------------------------------------------------------------------*/
-	IF OBJECT_ID('tempdb..#TMP_OPERATION_SHEET') IS NULL 
+AS
+
+BEGIN 
+
+	SET NOCOUNT ON
+	
+	DECLARE @LOAN_STATUS_VERIFIED CHAR(1) 
+	DECLARE @SWIFT_MESSAGE_ID_SENT	 AS INT
+	DECLARE @SWIFT_MESSAGE_ID_FAILED AS INT
+	
+	DECLARE @TRADE_TYPE_BILATERAL_REPO    AS VARCHAR(40)	
+	DECLARE @TRADE_TYPE_TRIPARTY_REPO     AS VARCHAR(40)
+	DECLARE @TRADE_TYPE_SECLEND			  AS VARCHAR(40)
+
+	DECLARE @TOE_CANCELLED_LOAN_OR_BORROW	AS CHAR(3)
+	DECLARE @TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW   AS CHAR(3)
+	DECLARE @TOE_CONFIRM_SETTLEMENT_DATE    AS CHAR(3)
+	DECLARE @TOE_RETURN_LOAN_OR_BORROW      AS CHAR(3)
+	DECLARE @TOE_OPEN_NEW_LOAN_OR_BORROW    AS CHAR(3)
+	DECLARE @TOE_PENDING_RETURN_OF_LOAN     AS CHAR(3)
+	DECLARE @TOE_OPEN_NEW_COLLATERAL_OR_BORROW    AS CHAR(3)
+
+	DECLARE @FED_STATUS_FAILED AS INT 
+	SET @FED_STATUS_FAILED = 2
+
+
+	SET @TRADE_TYPE_BILATERAL_REPO	  = 'Bilateral Repo'
+	SET @TRADE_TYPE_SECLEND			  = 'Securities Lending'
+	SET @TRADE_TYPE_TRIPARTY_REPO     = 'Triparty Repo'
+
+	SET @TOE_CANCELLED_LOAN_OR_BORROW = 'CSL'
+	SET @TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW = 'CPS'
+	SET @TOE_CONFIRM_SETTLEMENT_DATE  = 'CSD'
+	SET @TOE_RETURN_LOAN_OR_BORROW    = 'RSL'
+	SET @TOE_OPEN_NEW_LOAN_OR_BORROW  = 'OSL'
+	SET @TOE_PENDING_RETURN_OF_LOAN   = 'PSL'
+	SET @TOE_OPEN_NEW_COLLATERAL_OR_BORROW  = 'GPL'
+
+	DECLARE @IsIncludeSupra			BIT
+	DECLARE @IsDeleted				BIT
+	DECLARE @PrevBusinessDate		DATETIME
+	DECLARE @CurrentBusinessDate	DATETIME
+
+	DECLARE @BDASCashCollateralSecurity AS VARCHAR(12) 
+	DECLARE @IsAutoDeliverRepo AS BIT 
+	DECLARE @IsAutoDeliverSecLend AS BIT 
+	DECLARE @IsAutoDeliverFICC AS BIT
+	DECLARE @OmniAccount AS VARCHAR(255)	
+	DECLARE @IsAutoDeliverRevRepoForCiti AS BIT
+	
+
+	DECLARE @MT540 AS VARCHAR(10) 
+	DECLARE @MT542 AS VARCHAR(10) 
+	DECLARE @MT541 AS VARCHAR(10) 
+	DECLARE @MT543 AS VARCHAR(10)
+	DECLARE @MT530 AS VARCHAR(10)	
+	
+	DECLARE @RefPrefixAcctSwitchCiti VARCHAR(2)
+	DECLARE @FirstLoanSuffixCiti VARCHAR(2)
+	DECLARE @ReturnIndicatorSuffixCiti CHAR(1)
+
+	DECLARE @IsAutoDeliverRepoCancelNew AS BIT
+	DECLARE @IsAutoDeliverRepoCancelReturn AS BIT
+	DECLARE @IsAutoDeliverSecLendCancelNew AS BIT
+	DECLARE @IsAutoDeliverSecLendCancelReturn AS BIT
+	DECLARE @IsAutoDeliverRepoMT530New AS BIT
+	DECLARE @IsAutoDeliverRepoMT530Return AS BIT 
+	DECLARE @IsAutoDeliverSecLendMT530New AS BIT
+	DECLARE @IsAutoDeliverSecLendMT530Return AS BIT
+	DECLARE @RefPrefixAcctSwitchEuroclear VARCHAR(2)
+	DECLARE @FirstLoanSuffixEuroclear VARCHAR(2)
+	DECLARE @ReturnIndicatorSuffixEuroclear CHAR(1)
+	DECLARE @PrevPrefixReleaseHoldG1Euroclear VARCHAR(2) 
+	DECLARE @PrevSuffixReleaseHoldG1Euroclear VARCHAR(3)
+	DECLARE @MsgFunctionReleaseOnHoldEuroclear VARCHAR(1)
+	DECLARE @SwitchSEMESuffixEuroclear VARCHAR(5)
+	DECLARE @MsgFunctionSwitchEuroclear CHAR(1)
+	DECLARE @CategoryNEW VARCHAR(3) = 'NEW'
+	DECLARE @CategoryPULL VARCHAR(4) = 'PULL'
+	DECLARE @CITI_IDENTIFIER AS INT = 1 
+	DECLARE @EUROCLEAR_IDENTIFIER AS INT = 2
+	DECLARE @EuroclearSwitchStatus AS CHAR(1) = '1'
+	DECLARE @EuroclearCancelSwitchStatus AS CHAR(1) = '2'
+	DECLARE @EuroclearMT530SwitchStatus AS CHAR(1) = '3'
+	DECLARE @IsMarkedAsSettled INT = 0
+
+	SET @MT540 = 'MT540'
+	SET @MT542 = 'MT542'
+	SET @MT541 = 'MT541'
+	SET @MT543 = 'MT543'
+	SET @MT530 = 'MT530'
+
+	SET @LOAN_STATUS_VERIFIED = '1' 
+	SET @IsDeleted 	= 0	
+	
+	SELECT @CurrentBusinessDate = SC_TRAN_DATE_YMD 
+	FROM GLOBALONE.DBO.SYSTEM 
+		
+	SET @BatchRunDate = CONVERT(VARCHAR, @BatchRunDate, 101) -- Eliminate time portion of date
+	SET @PrevBusinessDate = dbo.f_GetPrevBizDay(@BatchRunDate)
+	SET @SecTypeList = ISNULL(@SecTypeList,'EQ,FI')	
+
+	IF @Identifier = 3
 	BEGIN
-		SELECT * 
-		INTO 
-			#TMP_OPERATION_SHEET
-		FROM 
-			LAVA.dbo.f_CreateOperationSheetSchema()
+		SET @Identifier = 2
+		SET @IsMarkedAsSettled = 1
 	END
 
-	/*-------------------------------Insert data into  #TMP_OPERATION_SHEET -----------------------------------------------------------------------------*/
-	EXEC p_GetoperationSheet @BatchRunDate=@AsOfDate, @Identifier = @EUROCLEAR_IDENTIFIER
+	SELECT @OmniAccount = CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER 
+							   THEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION_EUROCLEAR', 'EUROCLEAR_ACCT_SWITCH_NOT_REQUIRED') 
+							   ELSE dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION', 'CITI_ACCT_SWITCH_NOT_REQUIRED')
+						  END						  
+	
+	--SELECT OMNIAcctNbr = Parameter 
+	--INTO #TMP_OMNI_ACCTS 
+	--FROM dbo.f_ParseParameters( @OmniAccount ) 	
 
-	--SELECT * FROM #TMP_OPERATION_SHEET
+	DECLARE @EuroclearDepots AS VARCHAR (MAX)
+	SELECT @EuroclearDepots = dbo.f_GetDomainLookupValue('EUROCLEAR_DEPOTS', 'EUROCLEAR_DEPOTS_LIST')  	
 
-	--SELECT * INTO SettlementStatusTest FROM SettlementStatus
-	--SELECT * FROM LAVA.dbo.SettlementStatusTest
+	SELECT ClearAgentNbr = Parameter   
+	INTO #TMP_EURO_CLEARING_AGENT  
+	FROM dbo.f_ParseParameters( @EuroclearDepots )
+
+	SELECT @RefPrefixAcctSwitchCiti			= dbo.f_GetDomainLookupValue('SWIFT_TAG_CONSTANTS', 'SEME_PREFIX_ACCT_SWITCH')
+	SELECT @FirstLoanSuffixCiti				= dbo.f_GetDomainLookupValue('SWIFT_TAG_CONSTANTS', 'SEME_NEWLOAN')
+	SELECT @ReturnIndicatorSuffixCiti		= dbo.f_GetDomainLookupValue('SWIFT_TAG_CONSTANTS', 'RETURN_INDICATOR_SUFFIX')
+
+	SELECT @RefPrefixAcctSwitchEuroclear	= dbo.f_GetDomainLookupValue('SWIFT_TAG_CONSTANTS_EUROCLEAR', 'SEME_PREFIX_ACCT_SWITCH')
+	SELECT @FirstLoanSuffixEuroclear		= dbo.f_GetDomainLookupValue('SWIFT_TAG_CONSTANTS_EUROCLEAR', 'SEME_NEWLOAN')
+	SELECT @ReturnIndicatorSuffixEuroclear	= dbo.f_GetDomainLookupValue('SWIFT_TAG_CONSTANTS_EUROCLEAR', 'RETURN_INDICATOR_SUFFIX')
+	SELECT @PrevPrefixReleaseHoldG1Euroclear = LAVA.DBO.f_GetDomainLookupValue('SWIFT_TAG_CONSTANTS_EUROCLEAR', 'PREV_PREFIX_RELEASE_HOLD_G1')
+	SELECT @PrevSuffixReleaseHoldG1Euroclear = dbo.f_GetDomainLookupValue('SWIFT_TAG_CONSTANTS_EUROCLEAR', 'PREV_SUFFIX_RELEASE_HOLD_G1')
+	SELECT @MsgFunctionReleaseOnHoldEuroclear = LAVA.DBO.f_GetDomainLookupValue('SWIFT_TAG_CONSTANTS_EUROCLEAR', 'MSG_FUNCTION_RELEASE_ON_HOLD')
+	SELECT @SwitchSEMESuffixEuroclear = LAVA.DBO.f_GetDomainLookupValue('SWIFT_TAG_CONSTANTS_EUROCLEAR', 'SWITCH_SEME_D_SUFFIX')
+	SELECT @MsgFunctionSwitchEuroclear	= LAVA.DBO.f_GetDomainLookupValue('SWIFT_TAG_CONSTANTS_EUROCLEAR', 'MSG_FUNCTION_SWITCH')
+
+	IF(@Identifier = @EUROCLEAR_IDENTIFIER)
+		BEGIN
+			SET @DepoInd = @EuroclearDepots
+		END
+	
+	--BDAS Cash Collateral Security Code
+	SELECT @BDASCashCollateralSecurity = dbo.f_GetDomainLookupValue('DUMMY_CASH_COLL_SEC', 'SEC1')
 
 
-	INSERT INTO LAVA.dbo.SettlementStatusTest
+
+	--Triparty Repo Bank Lookup 
+	SELECT 
+		TMP_TP_REPO.*, TLOC.LocID
+	INTO 
+		#TMP_TRIPARTY_REPO_BANK
+	FROM 
+		MOBETTER.dbo.TripartyRepoBank AS TMP_TP_REPO
+		LEFT JOIN REFERENCE.dbo.Location AS TLOC
+			ON ( TMP_TP_REPO.LOCCode = TLOC.LocCode )
+
+	SET	@IsIncludeSupra = 0
+	
+	SELECT
+		@SWIFT_MESSAGE_ID_SENT = StatusId
+	FROM
+		dbo.SwiftStatusMaster
+	WHERE
+		StatusName = 'Sent to GTX'
+
+		SELECT
+		@SWIFT_MESSAGE_ID_FAILED = StatusId
+	FROM
+		dbo.SwiftStatusMaster
+	WHERE
+		StatusName = 'Failed'
+
+	--Accounts
+    IF OBJECT_ID('tempdb..#TMP_ACCOUNT') IS NULL 
+    BEGIN
+		SELECT * 
+		INTO #TMP_ACCOUNT
+		FROM MOBETTER.dbo.Account 
+		WHERE ( @BatchRunDate BETWEEN EffectiveDateBegin AND EffectiveDateEnd )
+	END
+
+	
+	
+	--Account Group
+    IF OBJECT_ID('tempdb..#TMP_ACCOUNT_GROUP') IS NULL 
+    BEGIN
+		SELECT * 
+		INTO #TMP_ACCOUNT_GROUP
+		FROM MOBETTER.dbo.AccountGroup 
+		WHERE ( @BatchRunDate BETWEEN EffectiveDateBegin AND EffectiveDateEnd )
+	END
+	
+    --Broker Groups
+    IF OBJECT_ID('tempdb..#TMP_BROKER_GROUP') IS NULL 
+    BEGIN
+		SELECT * 
+		INTO #TMP_BROKER_GROUP
+		FROM MOBETTER.dbo.f_GetLatestBrokerGroups()
+	END
+	
+    --Create activity schema
+    IF OBJECT_ID('tempdb..#TMP_ACTIVITY') IS NULL 
+    BEGIN
+		SELECT * 
+		INTO #TMP_ACTIVITY
+		FROM GLOBALONE.dbo.f_CreateActivitySchema()
+	END
+
+	IF ( OBJECT_ID('tempdb..#TMP_ACTIVITY_PAIROFF') IS NULL )
+	BEGIN
+		SELECT *
+		INTO #TMP_ACTIVITY_PAIROFF
+		FROM GLOBALONE.dbo.f_CreateActivitySchema()
+	END
+
+	--Settlement Instructions ( for MNEMONIC, Rev Repo Citibank Swift message tags )
+	IF ( OBJECT_ID('tempdb..#TMP_SETTLE_INST') IS NULL )
+	BEGIN
+		SELECT SE_ACCT_NO , ADD_MD,  SE_SEC_ACCT, 
+	  		   RowNo = ROW_NUMBER() OVER ( PARTITION BY SE_ACCT_NO , ADD_MD, SE_SEC_ACCT  ORDER BY SE_ACCT_NO, ADD_MD ),
+			   SWIFT_DEAG_OP_LET, SWIFT_DEAG_95TEXT1, SWIFT_DEAG_95TEXT2, SWIFT_DEAG_95TEXT3, SWIFT_DEAG_95TEXT4, SWIFT_DEAG_97ATEXT, --Fetch Delivering/Receiving agent details
+			   SWIFT_SELL_OP_LET, SWIFT_SELL_95TEXT1, SWIFT_SELL_95TEXT2, SWIFT_SELL_95TEXT3, SWIFT_SELL_95TEXT4, SWIFT_SELL_97ATEXT, --Fetch Seller/Buyer details
+			   SWIFT_PSET_OP_LET, SWIFT_PSET_95TEXT1, SWIFT_PSET_95TEXT2, SWIFT_PSET_95TEXT3, SWIFT_PSET_95TEXT4 --Fetch Place of Settlement Details
+		INTO #TMP_SETTLE_INST
+		FROM GLOBALONE.dbo.SETTLE_INST
+	END
+
+    --Operation Sheet Schema
+    IF OBJECT_ID('tempdb..#TMP_OPERATION_SHEET') IS NULL 
+    BEGIN
+		SELECT * 
+		INTO #TMP_OPERATION_SHEET
+		FROM LAVA.dbo.f_CreateOperationSheetSchema()
+	END
+
+	TRUNCATE TABLE #TMP_OPERATION_SHEET
+
+	
+	--Brokers	
+	IF OBJECT_ID('tempdb..#TMP_BROKER') IS NULL 
+    BEGIN
+		SELECT TBRK.* 
+		INTO #TMP_BROKER
+		FROM MOBETTER.dbo.Broker AS TBRK
+		WHERE 
+			( @BatchRunDate BETWEEN EffectiveDateBegin AND EffectiveDateEnd )	   AND 
+			(( @IsIncludeSupra = 1 ) OR ( ISNULL(IsSupraLending,0) = @IsIncludeSupra ) ) AND
+			( ISNULL(IsDeleted, 0) = 0 )
+	END
+
+	IF NOT EXISTS (SELECT * FROM tempdb..sysindexes 
+				   WHERE id = OBJECT_ID('tempdb..#TMP_BROKER') AND name='IDX_TMP_BROKER')
+	BEGIN				   
+		CREATE INDEX IDX_TMP_BROKER ON #TMP_BROKER ( BrkNbr )
+	END
+	
+
+	SELECT  
+		CONVERT(VARCHAR(12), TDOMVAL.ValueDesc) AS AcctNbr, 
+		TDOMVAL.Value AS LocationID
+	INTO
+		#TMP_AcctLocation
+	FROM	
+		DomainLookUpID AS TDOM 
+		INNER JOIN DomainLookUpValue AS TDOMVAL
+		ON ( TDOM.DomainLookUpID = TDOMVAL.DomainLookUpID )	
+	WHERE 
+	   ( TDOM.LookUpCode = 'OPS_LOCATION_ACCOUNT' )
+	   
+	
+	--Switches for Repos
+	SELECT @IsAutoDeliverRepo = CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER 
+									 THEN ( CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION_EUROCLEAR', 'AUTO_SWITCH_REPO') = 'Y' 
+												 THEN 1 
+												 ELSE 0 
+											END )
+									 ELSE ( CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION', 'AUTO_SWITCH_REPO') = 'Y' 
+												 THEN 1
+												 ELSE 0 									    								 
+											END )
+								END
+
+	--Switches for S/L
+	SELECT @IsAutoDeliverSecLend = CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER 
+										THEN ( CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION_EUROCLEAR', 'AUTO_SWITCH_SEC_LEND') = 'Y' 
+													THEN 1 
+													ELSE 0 
+											   END )
+										ELSE ( CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION', 'AUTO_SWITCH_SEC_LEND') = 'Y' 
+													THEN 1
+													ELSE 0 									    								 
+											   END )
+								   END		    	
+		    
+	--Switches for FICC 
+	SELECT @IsAutoDeliverFICC = CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION', 'AUTO_SWITCH_FICC') ='Y' THEN 1 
+									 ELSE 0 
+								END
+								
+	--Switches for Rev Repo for Citi 
+	SELECT @IsAutoDeliverRevRepoForCiti = CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION', 'AUTO_SWIFT_REVERSEREPO_CITI') ='Y' THEN 1 
+											   ELSE 0 
+										  END
+	
+	--Switches for Cancel Repos
+	SELECT @IsAutoDeliverRepoCancelNew = CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION_EUROCLEAR', 'AUTO_CANCEL_SWITCH_NEW_REPO') ='Y' THEN 1 
+											  ELSE 0 
+										 END
+
+	SELECT @IsAutoDeliverRepoCancelReturn = CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION_EUROCLEAR', 'AUTO_CANCEL_SWITCH_RETURN_REPO') ='Y' THEN 1 
+												 ELSE 0 
+											END
+	
+	--Switches for Cancel S/L
+	SELECT @IsAutoDeliverSecLendCancelNew = CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION_EUROCLEAR', 'AUTO_CANCEL_SWITCH_NEW_SEC_LEND') ='Y' THEN 1 
+												 ELSE 0 
+											END
+
+	SELECT @IsAutoDeliverSecLendCancelReturn = CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION_EUROCLEAR', 'AUTO_CANCEL_SWITCH_RETURN_SEC_LEND') ='Y' THEN 1 
+													ELSE 0 
+											   END
+
+	--Switches for MT530 Repos
+	SELECT @IsAutoDeliverRepoMT530New = CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION_EUROCLEAR', 'AUTO_MT530_NEW_REPO') ='Y' THEN 1 
+											 ELSE 0 
+										END
+
+	SELECT @IsAutoDeliverRepoMT530Return = CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION_EUROCLEAR', 'AUTO_MT530_RETURN_REPO') ='Y' THEN 1 
+											    ELSE 0 
+										   END
+
+	--Switches for MT530 S/L
+	SELECT @IsAutoDeliverSecLendMT530New = CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION_EUROCLEAR', 'AUTO_MT530_NEW_SEC_LEND') ='Y' THEN 1 
+												ELSE 0 
+										   END
+
+	SELECT @IsAutoDeliverSecLendMT530Return = CASE WHEN dbo.f_GetDomainLookupValue('SWIFT_AUTOMATION_EUROCLEAR', 'AUTO_MT530_RETURN_SEC_LEND') ='Y' THEN 1 
+												   ELSE 0 
+											  END
+	--========================================================================================================================================================
+	--Loans
+	--========================================================================================================================================================
+	IF OBJECT_ID('tempdb..#TMP_LOAN','U') IS NULL			
+	BEGIN
+		SELECT *
+		INTO #TMP_LOAN 
+		FROM GLOBALONE.dbo.f_CreateLoanSchema()
+	END
+
+	IF NOT EXISTS ( SELECT TOP 1 * FROM #TMP_LOAN ) 
+	BEGIN
+		EXEC LAVA.dbo.p_GetLoansForActivityReports @BatchRunDate, @DepoInd, 1, @Identifier
+	END
+
+	--========================================================================================================================================================
+	--Loans previously marked as failed
+	--========================================================================================================================================================
+
+	IF ( OBJECT_ID('tempdb..#TMP_SETTLEMENTS_MARKED_FAILED') IS NULL )
+	BEGIN
+		SELECT *, PrevBusinesDateMarkedAsFailed = dbo.f_GetPrevBizDay(DateMarkedAsFailed)
+		INTO #TMP_SETTLEMENTS_MARKED_FAILED
+		FROM LAVA.DBO.SettlementStatus AS TSETL
+		WHERE ( TSETL.AsOfDate = @BatchRunDate )	   AND 
+			  ( TSETL.DateMarkedAsFailed IS NOT NULL ) AND 
+			  ( ISNULL(TSETL.DateMarkedAsFailed, '12/31/9999') < @BatchRunDate )
+	END
+
+	IF ( OBJECT_ID('tempdb..#TMP_FICC_OBLIGATIONS_SETTLED') IS NULL )
+	BEGIN
+		SELECT AsOfDate, SecCode, SettlementDate, ClientFICCID, FEDStatus, LoanCount = COUNT(*)
+		INTO #TMP_FICC_OBLIGATIONS_SETTLED
+		FROM LAVA.dbo.SettlementStatus 
+		WHERE ( AsOfDate = @BatchRunDate ) AND ( FEDStatus = 1 ) AND  ( ISNULL( TransactionID,'') != '' )
+		GROUP BY  AsOfDate, SecCode, SettlementDate, ClientFICCID, FEDStatus
+	END
+
+	--========================================================================================================================================================
+	--Activities
+	--========================================================================================================================================================
+	EXEC dbo.p_GetActivities 
+			@BatchRunDate = @BatchRunDate, 
+			@SecTypeList = @SecTypeList, 
+			@ReportCCY = NULL, 
+			@IsShowLoans = 1, 
+			@IsShowCollaterals = 1, 
+			@DepoInd = @DepoInd,
+			@IsIncludeReprice = NULL, 
+			@CashMovementRefDay = NULL, 
+			@IsIncludeTRFSecLendingLeg = 0, 
+			@IsApplyTripartyRepoLogic = 1, 
+			@IncludePreviousFailedSettlements = 1,
+			@PairOffMode = 1,		-- PRJ0039046: Passing PairOffMode = 1 to get the pair off loans
+			@Identifier = @Identifier
+
+
+
+
+
+	
+	--========================================================================================================================================================
+	--Retrieve all loans with CSD. This will be used for loans that were booked and returned on the SAME DAY  
+	--========================================================================================================================================================
+	SELECT ProcDate = MAX(ProcDate), TxnRefNbr, AcctNbr, TxnSeqNbr, RRLinkRefNbr 
+	INTO #TMP_CONFIRMS 
+	FROM #TMP_ACTIVITY 
+	WHERE ( TOE = 'CSD' )
+	GROUP BY TxnRefNbr, AcctNbr, TxnSeqNbr, RRLinkRefNbr
+
+
+	--========================================================================================================================================================
+	--TRIPARTY Repos
+	--========================================================================================================================================================
+	-- UPDATE BDAS ShellNbr for Historic Loans based on ProcessedLoanActivity
+	UPDATE 
+		TACT
+	SET 
+		TripartyRepoShellNbr = TLN.TripartyRepoShellNbr
+	FROM 
+		#TMP_ACTIVITY AS TACT
+		INNER JOIN #TMP_LOAN AS TLN 
+		ON 
+		    ( TACT.TxnRefNbr = TLN.TxnRefNbr )	 AND  
+			( TLN.IsTripartyRepo = 1 ) 
+
+
+	--========================================================================================================================================================
+	-- Update Close Out flag if Old Term Date / New Term Date  is current Business date for BDAS Return Loan.
+	--========================================================================================================================================================
+	UPDATE TMP_ACT
+	SET 
+		IsCloseOut = CASE WHEN ( @BatchRunDate IN (  OldTermDate , NewTermDate ) )    THEN 1
+						  WHEN ( @PrevBusinessDate IN ( OldTermDate , NewTermDate ) ) THEN 0
+						END
+	FROM 
+		#TMP_ACTIVITY AS TMP_ACT
+	WHERE
+		( IsTripartyRepo = 1 )  AND ( IsOutgoingColl =  0 ) AND ( IsCollateral = 0)     AND 
+		( TOE = 'RSL')	AND 
+		( @BatchRunDate IN (  OldTermDate , NewTermDate ) )
+	
+	--========================================================================================================================================================
+	-- Update NetAmount to 0 for CloseOut Condition if Old Term Date / New Term Date is Prev Business date for BDAS Return Loan.[ UI Summary for Amounts].
+	--========================================================================================================================================================
+	UPDATE 
+		TACT
+	SET 
+		NetAmount = 0
+	FROM 
+		#TMP_ACTIVITY AS TACT
+	WHERE
+		( IsTripartyRepo = 1 ) AND  ( IsOutgoingColl =  0 ) AND  ( IsCollateral = 0) AND ( TOE = 'RSL' ) AND 
+		( @PrevBusinessDate IN (  OldTermDate , NewTermDate ) )
+						
+
+	-- Remove anything other than CSD / RSL for BDAS Laon Activity.		
+	DELETE FROM 
+		#TMP_ACTIVITY 
+	WHERE 
+		( IsTripartyRepo = 1 ) AND 
+		( IsOutgoingColl =  0 ) AND 
+		( IsCollateral = 0 ) AND 
+		( TOE IN ('AJM') )
+				
+
+	-- Update Dummy cash Collaterals for BDAS		
+	UPDATE 
+		#TMP_ACTIVITY 
+	SET 
+		SecDueDate = '12/31/9999' 
+	WHERE 
+	( SecCode = @BDASCashCollateralSecurity ) AND 
+	( IsTripartyRepo = 1 ) AND 
+	( IsCollateral = 1 )
+
+
+	--========================================================================================================================================================
+	--Get security details
+	--========================================================================================================================================================
+	SELECT 
+		TACT.SecID, TACT.SecCode, TSEC.CUSIP, TSEC.ISIN,
+		SecurityDesc = ISNULL(TSEC.SecurityDesc1,'') + ' ' +  ISNULL(TSEC.SecurityDesc2,''),
+		TSEC.MaturityDate
+	INTO
+		 #TMP_SECURITY
+	FROM 
+		REFERENCE.dbo.[Security] AS TSEC
+		INNER JOIN
+			( 
+			  SELECT DISTINCT SecCode, Reference.dbo.f_GetSecID(SecCode) AS SecID
+			  FROM  #TMP_ACTIVITY 
+			  UNION 
+			  SELECT DISTINCT SecCode, Reference.dbo.f_GetSecID(SecCode) AS SecID
+			  FROM  #TMP_ACTIVITY_PAIROFF 
+
+			) AS TACT  
+		ON ( TSEC.SecID = TACT.SecID )
+			
+
+	--========================================================================================================================================================
+	--FICC
+	--========================================================================================================================================================
+	SELECT 
+		TFICCSEC.AsOfDate, TFICCSEC.ParticipantID, TFICCSEC.CusipNumber, TFICCSEC.NextDayPosition, TFICCSEC.NextDayTap, 
+		TFICCCLR.TransactionCode, TFICCCLR.TotalAmount 
+	INTO 
+		#TMP_FICC_NET_SUMMARY
+	FROM 
+		LAVA.dbo.FICCSecurityNetSummary AS TFICCSEC  
+		LEFT JOIN 
+		(			
+			SELECT AsOfDate, ParticipantID, CusipNumber, TransactionCode, TotalAmount  = SUM(Amount) 
+			FROM LAVA.dbo.FICCClearanceInstructions AS TFICCCLR
+			GROUP BY AsOfDate, ParticipantID, CusipNumber, TransactionCode 
+
+		) AS TFICCCLR
+
+		ON ( TFICCCLR.AsOfDate  = TFICCSEC.AsOfDate ) AND 
+		   ( TFICCCLR.ParticipantID = TFICCSEC.ParticipantID ) AND 
+		   ( TFICCCLR.CusipNumber = TFICCSEC.CusipNumber )     AND
+		   ( TFICCCLR.TransactionCode = TFICCSEC.LongShortIndicator1 )     
+	WHERE 
+	   ( TFICCSEC.AsOfDate = dbo.f_GetPrevBizDay( @BatchRunDate ) ) AND 
+	   ( TFICCSEC.NextDayPosition !=  0 )
+
+
+	SELECT 
+		TLN.TxnRefNbr, TLN.RebPremAmtAcc, TLN.Principal, TLN.AsOfDate, TLN.AcctNbr
+	INTO 
+		#TMP_PL_REBATE
+	FROM 
+		#TMP_LOAN AS TLN 
+	WHERE 
+		( TLN.AsOfDate = @BatchRunDate )  AND ( TLN.RebPremAmtAcc > 0 ) AND ( TLN.LoanType = 'C' ) AND ( TLN.LoanStatus = @LOAN_STATUS_VERIFIED ) AND 
+		( EXISTS ( SELECT TxnRefNbr 
+				   FROM #TMP_ACTIVITY AS TMP_ACT 
+				   WHERE TLN.TxnRefNbr = TMP_ACT.TxnRefNbr AND ISNULL(IsFICCMatched,0) = 1) ) 
+	
+	--SwiftStatus
+	SELECT 
+		SettlementStatusHeaderID, SwiftMsgId, SwiftStatus, ROW_NO, AcctNbr
+	INTO
+		#TMP_SWIFT_STATUS 
+	FROM
 		(
-			[AsOfDate],[BGNREF],[AcctNbr],[AcctGrpID],[ClientFICCID],[TripartyRepoBankName],[SecCode],[SettlementDate],[CitiAccount],[FEDStatus],
-			[Notes],[TransactionID],DateMarkedAsFailed,[ModifiedBy],[ModifiedDate], [EuroclearAccount], [EuroclearSwitchStatus], [EuroclearStatus]
+			SELECT 
+				TOPSDET.SettlementStatusHeaderID,
+				TSWIFTMSG.SwiftStatus,
+				TOPSDET.SwiftMsgId,
+				ROW_NO = ROW_NUMBER() OVER (PARTITION BY SettlementStatusHeaderID 
+											ORDER BY SettlementStatusHeaderID,  
+														CASE SwiftStatus WHEN 'Failed' THEN 0
+																		 WHEN 'Queued' THEN 1
+																		 ELSE 2
+														END )
+			FROM 
+				SettlementSwiftMsg TOPSDET 
+			INNER JOIN 
+				(
+					SELECT 
+						SwiftMsgId,
+						SwiftStatus = CASE WHEN ( MessageStatusId = @SWIFT_MESSAGE_ID_FAILED ) THEN 'Failed'		
+										   WHEN ( MessageStatusId >= @SWIFT_MESSAGE_ID_SENT )  THEN 'Sent'		
+										   WHEN ( SwiftMsgId IS NOT NULL ) AND ( MessageStatusId NOT in(@SWIFT_MESSAGE_ID_SENT,@SWIFT_MESSAGE_ID_FAILED)) THEN 'Queued' 
+										END
+					FROM
+						SwiftMsgInstance AS TSWIFTMSG
+					WHERE 
+						TSWIFTMSG.SwiftMsgTypeCode IN ( @MT540, @MT542) AND 
+						(MessageText LIKE '%:23G:NEWM%' OR		--For Citi 23G is always NEWM and Euroclear 23G is NEWM and PREA
+						 MessageText LIKE '%:23G:PREA%')
+				) TSWIFTMSG
+			ON
+				( TSWIFTMSG.SwiftMsgId = TOPSDET.SwiftMsgId )
+		) SWST
+		INNER JOIN SettlementStatus TSS
+			ON ( TSS.HeaderID = SWST.SettlementStatusHeaderID )
+	WHERE ( ROW_NO = 1 ) AND
+		  ( TSS.AsOfDate = @BatchRunDate )
+    
+	--CancelSwitchSwiftStatus
+	SELECT 
+		SettlementStatusHeaderID, SwiftMsgId, CancelSwitchSwiftStatus , ROW_NO
+	INTO
+		#TMP_CANCEL_SWITCH_SWIFT_STATUS 
+	FROM
+		(
+			SELECT 
+				TOPSDET.SettlementStatusHeaderID,
+				TSWIFTMSG.CancelSwitchSwiftStatus,
+				TOPSDET.SwiftMsgId,
+				ROW_NO = ROW_NUMBER() OVER (PARTITION BY SettlementStatusHeaderID 
+											ORDER BY SettlementStatusHeaderID,  
+														CASE CancelSwitchSwiftStatus WHEN 'Failed' THEN 0
+																					 WHEN 'Queued' THEN 1
+																					 ELSE 2
+														END )
+			FROM 
+				SettlementSwiftMsg TOPSDET 
+			INNER JOIN 
+				(
+					SELECT 
+						SwiftMsgId,
+						CancelSwitchSwiftStatus = CASE WHEN ( MessageStatusId = @SWIFT_MESSAGE_ID_FAILED ) THEN 'Failed'		
+										   WHEN ( MessageStatusId >= @SWIFT_MESSAGE_ID_SENT )  THEN 'Sent'		
+										   WHEN ( SwiftMsgId IS NOT NULL ) AND ( MessageStatusId NOT in(@SWIFT_MESSAGE_ID_SENT,@SWIFT_MESSAGE_ID_FAILED)) THEN 'Queued' 
+										END
+					FROM
+						SwiftMsgInstance AS TSWIFTMSG
+					WHERE 
+						TSWIFTMSG.SwiftMsgTypeCode IN ( @MT540, @MT542) AND MessageText LIKE '%:23G:CANC%' -- This is to get the swift status of cancelled switches
+				) TSWIFTMSG
+			ON
+				( TSWIFTMSG.SwiftMsgId = TOPSDET.SwiftMsgId )
+		) SWST
+		INNER JOIN SettlementStatus TSS
+			ON ( TSS.HeaderID = SWST.SettlementStatusHeaderID )
+	WHERE ( ROW_NO = 1 ) AND
+		  ( TSS.AsOfDate = @BatchRunDate )
+
+	--MT530SwiftStatus
+	SELECT 
+		SettlementStatusHeaderID, SwiftMsgId, MT530SwiftStatus , ROW_NO
+	INTO
+		#TMP_MT530_SWIFT_STATUS 
+	FROM
+		(
+			SELECT 
+				TOPSDET.SettlementStatusHeaderID,
+				TSWIFTMSG.MT530SwiftStatus,
+				TOPSDET.SwiftMsgId,
+				ROW_NO = ROW_NUMBER() OVER (PARTITION BY SettlementStatusHeaderID 
+											ORDER BY SettlementStatusHeaderID,  
+														CASE MT530SwiftStatus WHEN 'Failed' THEN 0
+																			  WHEN 'Queued' THEN 1
+																		      ELSE 2
+														END )
+			FROM 
+				SettlementSwiftMsg TOPSDET 
+			INNER JOIN 
+				(
+					SELECT 
+						SwiftMsgId,
+						MT530SwiftStatus = CASE WHEN ( MessageStatusId = @SWIFT_MESSAGE_ID_FAILED ) THEN 'Failed'		
+										   WHEN ( MessageStatusId >= @SWIFT_MESSAGE_ID_SENT )  THEN 'Sent'		
+										   WHEN ( SwiftMsgId IS NOT NULL ) AND ( MessageStatusId NOT in(@SWIFT_MESSAGE_ID_SENT,@SWIFT_MESSAGE_ID_FAILED)) THEN 'Queued' 
+										END
+					FROM
+						SwiftMsgInstance AS TSWIFTMSG
+					WHERE 
+						TSWIFTMSG.SwiftMsgTypeCode IN ( @MT530 )
+				) TSWIFTMSG
+			ON
+				( TSWIFTMSG.SwiftMsgId = TOPSDET.SwiftMsgId )
+		) SWST
+		INNER JOIN SettlementStatus TSS
+			ON ( TSS.HeaderID = SWST.SettlementStatusHeaderID )
+	WHERE ( ROW_NO = 1 ) AND
+		  ( TSS.AsOfDate = @BatchRunDate )
+
+	--SwiftStatus for Rev Repo Txn
+	CREATE TABLE #TMP_REV_REPO_SWIFT_STATUS
+	(
+		SettlementStatusHeaderID INT,
+		SwiftMsgId BIGINT,
+		SwiftStatus VARCHAR(50),
+		ROW_NO TINYINT,
+		SwiftMsgTypeCode VARCHAR(50)
+	)
+
+	CREATE NONCLUSTERED INDEX ix_TMP_REV_REPO_SWIFT_STATUS ON #TMP_REV_REPO_SWIFT_STATUS (SettlementStatusHeaderID)
+
+	INSERT INTO #TMP_REV_REPO_SWIFT_STATUS (SettlementStatusHeaderID, SwiftMsgId, SwiftStatus, ROW_NO)
+	SELECT SettlementStatusHeaderID, SwiftMsgId, SwiftStatus, ROW_NO 
+	FROM (SELECT TOPSDET.SettlementStatusHeaderID, TOPSDET.SwiftMsgId, TSWIFTMSG.SwiftStatus, 
+			ROW_NO = ROW_NUMBER() OVER (PARTITION BY SettlementStatusHeaderID 
+										ORDER BY SettlementStatusHeaderID, CASE SwiftStatus WHEN 'Failed' THEN 0
+																							WHEN 'Queued' THEN 1
+																							ELSE 2
+																		   END)
+		  FROM SettlementSwiftMsg TOPSDET
+				INNER JOIN (SELECT SwiftMsgId,
+							SwiftStatus = CASE WHEN ( MessageStatusId = @SWIFT_MESSAGE_ID_FAILED ) THEN 'Failed'		
+											   WHEN ( MessageStatusId >= @SWIFT_MESSAGE_ID_SENT ) THEN 'Sent'		
+											   WHEN ( SwiftMsgId IS NOT NULL ) AND ( MessageStatusId NOT in(@SWIFT_MESSAGE_ID_SENT,@SWIFT_MESSAGE_ID_FAILED)) THEN 'Queued' 
+										  END 
+							FROM SwiftMsgInstance AS TSWIFTMSG
+							WHERE TSWIFTMSG.SwiftMsgTypeCode IN (@MT541, @MT543)
+						   ) TSWIFTMSG ON ( TSWIFTMSG.SwiftMsgId = TOPSDET.SwiftMsgId ) 
+	) RRSWST
+	WHERE RRSWST.ROW_NO = 1
+
+	/*
+	
+	100	MT545	100800	Failed		MT541,MT545	ROW1	Failed
+	100	MT541	100700	Sent to GTX	MT541,MT545 ROW2	Sent
+	Message Created
+	*/
+	SELECT 
+		BatchRunDate, 
+		TACT.ProcDate,
+		TACT.TxnRefNbr,
+		TACT.AcctNbr,
+		TACT.TxnSeqNbr,
+		TACT.SecCode,
+		TACT.FaceAmtChange AS FaceAmtChange,
+		TBRKGRP.BrkGrpCode,
+		TBRKGRP.BrkGrpName,
+		TACT.BrkNbr,
+		TACT.BucketSecType,
+		TACT.OpsAction, 
+		TACC.AcctCode AS AcctCode,						 
+		TACT.TradeType,						 
+		TACT.CouponRate,
+		TACT.SecDueDate,
+		SecurityCode = CASE WHEN ( @DepoInd IN ( 'DTC','FED' ) ) THEN TSEC.CUSIP 
+						   ELSE TSEC.ISIN END ,
+		FaceAmount = ABS(FaceAmtChange) ,
+		Price= NewPrice ,
+		NetAmount= NetAmount,
+		Category= dbo.f_GetOperationSheetCategory( IsReturn, Toe),
+		TOE, 
+		ISNULL(TACT.TripartyGrpID,0) AS TripartyGrpID,
+		ISNULL(TPGRP.TriPartyGrpDesc,'') AS TriPartyGrpDesc, 
+		TACT.IsTermRepo,
+		TACC.AcctGrpID,
+		TACCGRP.AcctGrpName,
+		TOPSHDR.Notes,
+		TripartyRepoBankName = ISNULL(TMP_TP_REPO_BANK.ShortName,''),
+		TACT.TripartyRepoShellNbr AS TripartyRepoShellNbr,
+		ISNULL(IsCloseOut,0) AS IsCloseOut,		
+		IsFICCMatched = ISNULL(TACT.IsFICCMatched,0),
+		TACT.ClientFICCId,
+		FICCBroker = CASE WHEN ISNULL(TACT.IsFICCMatched,0) <> 0 THEN ISNULL(GLOBALONE.dbo.f_FormatFICCBrokerNbr(TACT.BrkNbr,TACT.ClientFICCId,ISNULL(TACT.IsFICCMatched,0)),'') 
+					 ELSE NULL 
+					 END,		
+		TACT.RebPremAmtAcc,
+		PLRB.RebPremAmtAcc AS AccruedRebate,
+		PLRB.Principal, 
+		TACT.IsTripartyRepo,
+		TACT.BroadridgeRef,
+		TACT.CollCCYCode,	
+		TACT.LoanType,			
+		TACT.BrkName,
+		BrkCrGrpId,
+		TBRKGRP.BrkGrpID,
+		TACT.BrkID,
+		CASE 
+		
+			 WHEN ( ISNULL(TACT.IsTripartyRepo,0) = 1 ) THEN 'Free'
+			 WHEN ( TACT.SecLocCode = 'DD' ) OR ( TACT.SecLocCode = 'SD' ) THEN 'vP'
+			 WHEN ( TACT.SecLocCode = 'DX' ) OR ( TACT.SecLocCode = 'SX' ) THEN 'Free'
+			 ELSE '' 
+			 END AS DVPFOP,
+		
+		TradePrice = CASE WHEN (TACT.TOE NOT IN ('CSL','RSL')) THEN TLN.TradePrice ELSE TACT.NewPrice END,
+		G1NetExchange = TACT.NetAmount,
+		FICCNetExchange = 0,
+		Transmit = ISNULL(TACT.Transmit,'N'),
+		CitiAccount = CASE WHEN ( TACT.OpsAction = 'RECEIVE' ) THEN TACC.CitiAcctNbrLoanReceive  -- LOAN / PULL
+                           WHEN ( TACT.OpsAction = 'DELIVER' ) THEN TACC.CitiAcctNbrLoanDeliver  -- LOAN / NEW     
+					  ELSE ''  
+					  END,
+		
+		TripartyRepo = CASE WHEN ISNULL(TACT.IsTripartyRepo,0) = 0 THEN 'N' 
+							ELSE 'Y' 
+							END,
+		
+		ManualSettle = CASE WHEN ISNULL(TACT.Transmit,'N') = 'N' THEN 'Y' ELSE 'N' END,
+		FedStatus = CASE WHEN ( TACT.Toe IN (@TOE_CANCELLED_LOAN_OR_BORROW, @TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) ) THEN 3 
+						 ELSE ISNULL(TMP_FICC_OBL_HDR.FedStatus,TOPSHDR.FedStatus)
+						 END,
+		SettlementAmount = TACT.NetAmount,
+		TACT.TradeDate,
+		InterestPayable = CASE WHEN ( TACT.LoanType = 'C' ) THEN TACT.RebPremAmtAcc ELSE 0 END,
+
+		SettlementDate = CASE WHEN @Identifier = @CITI_IDENTIFIER AND TACT.TOE IN ( 'PSL','RSL' ) THEN TACT.ProcDate
+							  WHEN @Identifier = @CITI_IDENTIFIER AND TACT.TOE IN ( 'CSL','CPS' ) THEN TACT.SettleDate		
+							  WHEN @Identifier = @EUROCLEAR_IDENTIFIER AND TACT.TOE IN ( 'PSL','CSL','CPS' ) THEN TACT.SettleDate
+							  WHEN @Identifier = @EUROCLEAR_IDENTIFIER AND TACT.TOE = 'RSL' THEN TACT.ProcDate							  
+							  ELSE ISNULL(TACT.OldTermDate, ISNULL(TLN.LoanDate, TMP_CONF.ProcDate))
+						 END,	 
+		TSEC.CUSIP, 
+		TSEC.SecurityDesc,
+		MaturityDate = CASE WHEN ISNULL(TACT.RRLinkRefNbr, '') = '' THEN TACT.SecDueDate
+							ELSE TLN.RepoDueDate END,
+		IssueDate = NULL,
+
+		SwitchStatus =  CASE WHEN ISNULL(TACT.RRLinkRefNbr, '') = '' THEN CASE TACT.OverrideSwitchRule WHEN 'Y' THEN 'N/A' 
+																									   ELSE  CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+																												  THEN dbo.f_Get_SwitchRule( TACT.BusinessInd,
+																																			 TACT.ClearAgentNbr,
+																																			 TACT.TripartyRepoShellNbr,
+																																			 TACT.IsFICCMatched,
+																																			 TACT.OpsAction,
+																																			 TACC.EuroclearAcctNbrLoanDeliver,
+																																			 TACC.EuroclearAcctNbrLoanReceive,
+																																			 TACT.TradeType,
+																																			 @OmniAccount, @IsAutoDeliverRepo, @IsAutoDeliverSecLend, @IsAutoDeliverFICC, @Identifier ) 
+																														
+																												  ELSE dbo.f_Get_SwitchRule( TACT.BusinessInd,
+																																			 TSECLOC.SubCategory,
+																																			 TACT.TripartyRepoShellNbr,
+																																			 TACT.IsFICCMatched,
+																																			 TACT.OpsAction,
+																																			 TACC.CitiAcctNbrLoanDeliver,
+																																			 TACC.CitiAcctNbrLoanReceive,
+																																			 TACT.TradeType,
+																																			 @OmniAccount, @IsAutoDeliverRepo, @IsAutoDeliverSecLend, @IsAutoDeliverFICC, @Identifier ) 
+																											 END
+																		END
+							 ELSE CASE WHEN @IsAutoDeliverRevRepoForCiti = 1 
+							           THEN 'AUTO'									   
+									   ELSE 'MANUAL' 
+								  END 
+					   END,		
+		SwiftStatus = CASE WHEN ISNULL(TACT.RRLinkRefNbr, '') = '' THEN ( CASE WHEN SWMSGST.SwiftMsgId IS NULL THEN ( CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER THEN ( CASE WHEN TACT.Toe IN (@TOE_OPEN_NEW_LOAN_OR_BORROW, @TOE_PENDING_RETURN_OF_LOAN, @TOE_CONFIRM_SETTLEMENT_DATE, @TOE_RETURN_LOAN_OR_BORROW) AND TACT.BatchRunDate = TACT.TradeDate THEN 'Not Sent' 
+																																												ELSE 'N/A'
+																																										   END )
+																														   ELSE 'Not Sent'
+																													  END )
+																			   ELSE SWMSGST.SwiftStatus	
+																	      END ) 																	      
+						   ELSE CASE WHEN TRRSS.SwiftMsgId IS NULL THEN 'Not Sent' 
+									 ELSE TRRSS.SwiftStatus 
+								END	--'TACT.RRLinkRefNbr IS NOT NULL' condition will be for Rev Repo records
+					  END,
+		TACT.BGNREF,
+		CASE WHEN ISNULL(TACT.RRLinkRefNbr, '') = '' THEN SWMSGST.SwiftMsgId 
+			 ELSE TRRSS.SwiftMsgId
+		END AS SwiftMsgId,
+		TxnType = CASE WHEN ( TACT.TxnType = 'L' ) AND ( TACT.AllocFlag = '0' ) THEN 'B' 
+					   ELSE TACT.TxnType 
+					   END,
+		TACT.EqlEquiLendID, 
+		TACT.Mnemonic, 
+		TACT.POID, 
+		TACT.NetFaceAmtChange,
+		TACT.RRLinkRefNbr,
+		TACT.LoanStatus,
+		TACT.DEAG_REAG_Option, TACT.DEAG_REAG_PartyVal, TACT.DEAG_REAG_SafeAcct, TACT.SELL_BUYR_Option, TACT.SELL_BUYR_PartyVal, 
+		TACT.SELL_BUYR_SafeAcct, TACT.PSET_Option, TACT.PSET_PartyVal, G1Depo.CUSTODIAN_ACCT_NO AS FIAC_SafekeepingAcct,
+		TACT.ProductId,
+		TACT.PrincipalShortName,
+		TACT.ProductName,
+		TACT.ProductLine,
+		TACT.ProductAcctGrpId,
+		TACT.PrincipalRiskID,
+		TACT.PrincipalRisk,
+		EuroclearAccount = CASE WHEN ( TACT.OpsAction = 'RECEIVE' ) THEN TACC.EuroclearAcctNbrLoanReceive  -- LOAN / PULL
+								WHEN ( TACT.OpsAction = 'DELIVER' ) THEN TACC.EuroclearAcctNbrLoanDeliver  -- LOAN / NEW     
+								ELSE ''  
+						   END,
+		TACT.ClearAgentNbr,
+		CancelSwitchStatus =  CASE TACT.OverrideSwitchRule WHEN 'Y' THEN 'N/A' ELSE  CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+																												  THEN dbo.f_Get_SwitchRule( TACT.BusinessInd,
+																																			 TACT.ClearAgentNbr,
+																																			 TACT.TripartyRepoShellNbr,
+																																			 TACT.IsFICCMatched,
+																																			 TACT.OpsAction,
+																																			 TACC.EuroclearAcctNbrLoanDeliver,
+																																			 TACC.EuroclearAcctNbrLoanReceive,
+																																			 TACT.TradeType,
+																																			 @OmniAccount, 
+																																			 CASE WHEN dbo.f_GetOperationSheetCategory( IsReturn, Toe) = 'NEW' THEN @IsAutoDeliverRepoCancelNew ELSE @IsAutoDeliverRepoCancelReturn END,
+																																			 CASE WHEN dbo.f_GetOperationSheetCategory( IsReturn, Toe) = 'NEW' THEN @IsAutoDeliverSecLendCancelNew ELSE @IsAutoDeliverSecLendCancelReturn END,
+																																			 @IsAutoDeliverFICC, @Identifier ) 
+																												   ELSE 'N/A'
+																					END
+							  END,
+		MT530SwitchStatus =  CASE TACT.OverrideSwitchRule WHEN 'Y' THEN 'N/A' ELSE  CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+																												  THEN dbo.f_Get_SwitchRule( TACT.BusinessInd,
+																																			 TACT.ClearAgentNbr,
+																																			 TACT.TripartyRepoShellNbr,
+																																			 TACT.IsFICCMatched,
+																																			 TACT.OpsAction,
+																																			 '', --ALM 1747 : MT530s needs to be enabled regadless if a switch is required or not. To do that, we are setting the DELIVER seggregated account to ''
+																																			 TACC.EuroclearAcctNbrLoanReceive,
+																																			 TACT.TradeType,
+																																			 @OmniAccount,
+																																			 CASE WHEN dbo.f_GetOperationSheetCategory( IsReturn, Toe) = 'NEW' THEN @IsAutoDeliverRepoMT530New ELSE @IsAutoDeliverRepoMT530Return END,
+																																			 CASE WHEN dbo.f_GetOperationSheetCategory( IsReturn, Toe) = 'NEW' THEN @IsAutoDeliverSecLendMT530New ELSE @IsAutoDeliverSecLendMT530Return END,
+																																			 @IsAutoDeliverFICC, @Identifier ) 
+																												   ELSE 'N/A'
+																					END
+							  END,
+		CancelSwitchSwiftStatus = CASE WHEN CANCSWMSGST.SwiftMsgId IS NULL THEN ( CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER THEN ( CASE WHEN TACT.Toe IN (@TOE_CANCELLED_LOAN_OR_BORROW, @TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) THEN 'Not Sent' 
+																																			ELSE 'N/A'
+																																	   END )
+																					   ELSE 'Not Sent'
+																				  END )
+									   ELSE CANCSWMSGST.CancelSwitchSwiftStatus 
+								  END,
+		MT530SwiftStatus = CASE WHEN MT530SWMSGST.SwiftMsgId IS NULL THEN ( CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER THEN ( CASE WHEN TACT.Toe IN (@TOE_OPEN_NEW_LOAN_OR_BORROW, @TOE_CONFIRM_SETTLEMENT_DATE, @TOE_RETURN_LOAN_OR_BORROW) AND TACT.BatchRunDate = (CASE WHEN ( TACT.TOE = @TOE_RETURN_LOAN_OR_BORROW ) THEN TACT.ProcDate									
+																																																																			  ELSE ISNULL(TACT.OldTermDate, ISNULL(TLN.LoanDate,TMP_CONF.ProcDate))
+																																																																		 END) THEN 'Not Sent'  
+																																	  ELSE 'N/A'
+																																 END )
+																				 ELSE 'Not Sent'
+																			END )
+								ELSE MT530SWMSGST.MT530SwiftStatus 
+						   END,		
+		TACT.TxnSuffix,
+		EuroclearStatus = CASE WHEN TACT.Toe IN (@TOE_CANCELLED_LOAN_OR_BORROW, @TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) THEN 3 
+							   ELSE TOPSHDR.EuroclearStatus
+						  END
+	INTO #TMP_ACTIVITY_LOAN		
+	FROM 
+		( SELECT TMP_ACT.*,  
+				 OpsAction = CASE WHEN  ( FaceAmtChange > 0  ) THEN 'DELIVER'
+								  ELSE 'RECEIVE' 
+								  END, 
+				 TradeType = GLOBALONE.dbo.f_GetTradeType( TMP_ACT.LoanType, TMP_ACT.TripartyGrpID, TBRK.IsTripartyRepo, TMP_ACT.IsFICCMatched, TBRK.IsOwnRepo, TMP_ACT.IsLoanedSecuritiesService, 0, TMP_ACT.RRLinkRefNbr ), 
+				 TBRK.BusinessInd, 
+				 TBRK.BrkName, 
+				 TBRK.BrkID
+				
+		  FROM #TMP_ACTIVITY AS TMP_ACT 
+
+		  INNER JOIN #TMP_BROKER AS TBRK 
+			  ON ( TMP_ACT.BrkNbr = TBRK.BrkNbr ) 
+			  WHERE NOT EXISTS ( SELECT 1 FROM #TMP_ACTIVITY_PAIROFF AS TMP_TP_REPO_PO					-- PRJ0039046: Filtering pair offs and showing only returned loans
+								 WHERE ( TMP_ACT.TxnRefNbr  = TMP_TP_REPO_PO.TxnRefNbr ) AND         
+									   ( TMP_ACT.AcctNbr  = TMP_TP_REPO_PO.AcctNbr ) AND         
+									   ( TMP_ACT.FaceAmtChange = TMP_TP_REPO_PO.FaceAmtChange ) ) 
+		 ) AS TACT 
+		
+		INNER JOIN #TMP_BROKER_GROUP AS TBRKGRP
+			ON ( TACT.BrkGrpID = TBRKGRP.BrkGrpID )
+
+		INNER JOIN #TMP_ACCOUNT AS TACC
+			ON ( TACT.AcctNbr = TACC.AcctNbr ) 			
+
+		INNER JOIN #TMP_ACCOUNT_GROUP AS TACCGRP 
+			ON ( TACC.AcctGrpID  = TACCGRP.AcctGrpID )
+
+		LEFT JOIN #TMP_SECURITY AS TSEC 
+			ON ( TSEC.SecCode = TACT.SecCode )
+		
+		LEFT JOIN REFERENCE.DBO.ClrAgentSecLocation AS TSECLOC
+			ON ( TACT.ClearAgentNbr = TSECLOC.ClrAgentCode  ) 
+
+		LEFT JOIN MOBETTER.dbo.TriPartyBankGroup AS TPGRP
+			ON ( ISNULL(TACT.TripartyGrpID,0) = TPGRP.TripartyGrpID ) AND 
+			   ( TACT.BatchRunDate BETWEEN TPGRP.EffectiveDateBegin AND TPGRP.EffectiveDateEnd )
+		
+		LEFT JOIN #TMP_AcctLocation AS TACCTLOC
+			ON ( TACT.AcctNbr = TACCTLOC.AcctNbr)
+		
+		LEFT JOIN #TMP_PL_REBATE PLRB
+			ON ( PLRB.AsOfDate = TACT.BatchRunDate AND PLRB.TxnRefNbr = TACT.TxnRefNbr AND 
+				 PLRB.AcctNbr = TACT.AcctNbr AND PLRB.RebPremAmtAcc <> TACT.RebPremAmtAcc AND 
+				 ISNULL(TACT.IsFICCMatched,0) = 1 )
+		
+		LEFT JOIN #TMP_TRIPARTY_REPO_BANK AS TMP_TP_REPO_BANK
+			ON ( TACT.BatchRunDate BETWEEN TMP_TP_REPO_BANK.EffectiveDateBegin AND TMP_TP_REPO_BANK.EffectiveDateEnd ) AND 
+			   ( ISNULL(TMP_TP_REPO_BANK.IsDeleted, 0) = 0 ) AND 
+			   ( TACT.ClearAgentNbr =  TMP_TP_REPO_BANK.ClearAgentNbr ) AND 
+			   ( TACT.SMODE = TMP_TP_REPO_BANK.SMODE )  		
+
+		LEFT JOIN #TMP_LOAN AS TLN
+			ON 
+				( CASE WHEN ( TACT.TOE <> 'RSL' ) THEN TACT.BatchRunDate 
+					   ELSE dbo.f_GetPrevBizDay(TACT.BatchRunDate) 
+					   END  = TLN.AsOfDate )		 AND
+			   ( TACT.TxnRefNbr  = TLN.TxnrefNbr )   AND
+			   ( TACT.AcctNbr = TLN.AcctNbr )
+		LEFT JOIN GLOBALONE.dbo.Depot AS G1Depo
+			ON ( TLN.ClearAgentNbr =  ISNULL(LTRIM(RTRIM(GLOBALONE.dbo.f_RemoveHeaderZero(G1Depo.CM_ACCT_NO))), '') )
+		LEFT JOIN #TMP_CONFIRMS AS TMP_CONF
+			ON ( TACT.TxnRefNbr = TMP_CONF.TxnRefNbr ) AND 
+			   ( TACT.AcctNbr = TMP_CONF.AcctNbr )	   
+			
+		LEFT JOIN LAVA.dbo.SettlementStatus AS TOPSHDR
+			ON ( TOPSHDR.AsOfDate = @BatchRunDate ) AND
+			   ( TOPSHDR.SecCode = TACT.SecCode )   AND
+			   ( TOPSHDR.SettlementDate = CASE WHEN @Identifier = @CITI_IDENTIFIER AND TACT.TOE IN ( 'PSL','RSL' ) THEN TACT.ProcDate
+											   WHEN @Identifier = @CITI_IDENTIFIER AND TACT.TOE IN ( 'CSL','CPS' ) THEN TACT.SettleDate		
+											   WHEN @Identifier = @EUROCLEAR_IDENTIFIER AND TACT.TOE IN ( 'PSL','CSL','CPS' ) THEN TACT.SettleDate
+											   WHEN @Identifier = @EUROCLEAR_IDENTIFIER AND TACT.TOE = 'RSL' THEN TACT.ProcDate							  
+											   ELSE ISNULL(TACT.OldTermDate, ISNULL(TLN.LoanDate, TMP_CONF.ProcDate))
+										  END) AND		   
+			   (	
+					(
+						ISNULL(TACT.IsFICCMatched, 0) = 1 
+						AND TOPSHDR.ClientFICCID = TACT.ClientFICCID					
+						AND ISNULL(TOPSHDR.TransactionID,'') = ''
+						AND ( ISNULL(TOPSHDR.CitiAccount,'') = (CASE WHEN ( TACT.OpsAction = 'RECEIVE' ) THEN ISNULL(TACC.CitiAcctNbrLoanReceive,'')  -- LOAN / PULL
+														WHEN ( TACT.OpsAction = 'DELIVER' ) THEN ISNULL(TACC.CitiAcctNbrLoanDeliver,'')  -- LOAN / NEW     
+													ELSE ''  
+													END)
+							)
+
+					)
+					OR
+					(
+						TACT.IsTripartyRepo = 1 
+						AND TOPSHDR.TripartyRepoBankName = TACT.TripartyRepoBankName
+						AND ( ISNULL(TOPSHDR.CitiAccount,'') = (CASE WHEN ( TACT.OpsAction = 'RECEIVE' ) THEN ISNULL(TACC.CitiAcctNbrLoanReceive,'')  -- LOAN / PULL
+														WHEN ( TACT.OpsAction = 'DELIVER' ) THEN ISNULL(TACC.CitiAcctNbrLoanDeliver,'')  -- LOAN / NEW     
+													ELSE ''  
+													END)
+							)
+					)
+					OR
+					(
+						@Identifier = @CITI_IDENTIFIER 
+						AND ISNULL(TACT.IsFICCMatched, 0) = 0 
+						AND TACT.IsTripartyRepo = 0
+						AND TOPSHDR.BGNREF = TACT.BGNREF 
+						AND TOPSHDR.AcctNbr = TACT.AcctNbr
+						AND ( (ISNULL(TOPSHDR.CitiAccount,'') = (CASE WHEN ( TACT.OpsAction = 'RECEIVE' ) THEN ISNULL(TACC.CitiAcctNbrLoanReceive,'')  -- LOAN / PULL
+																	  WHEN ( TACT.OpsAction = 'DELIVER' ) THEN ISNULL(TACC.CitiAcctNbrLoanDeliver,'')  -- LOAN / NEW     
+																	  ELSE ''  
+																 END))
+							  OR 
+						      ( 
+								( TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT) ) AND
+								( ISNULL(TOPSHDR.EuroclearAccount,'') = (CASE WHEN ( TACT.OpsAction = 'RECEIVE' ) THEN ISNULL(TACC.EuroclearAcctNbrLoanReceive,'')  -- LOAN / PULL
+																		      WHEN ( TACT.OpsAction = 'DELIVER' ) THEN ISNULL(TACC.EuroclearAcctNbrLoanDeliver,'')  -- LOAN / NEW     
+																			  ELSE ''  
+																	     END) )
+						      ) 
+						    )
+					)
+					OR
+					(
+						( @Identifier = @CITI_IDENTIFIER ) AND
+						( TACT.TradeType = @TRADE_TYPE_SECLEND ) AND 
+						( TOPSHDR.BGNREF = TACT.BGNREF ) AND 
+						( TOPSHDR.AcctGrpID = TACC.AcctGrpID ) AND
+						( (ISNULL(TOPSHDR.CitiAccount,'') = (CASE WHEN ( TACT.OpsAction = 'RECEIVE' ) THEN ISNULL(TACC.CitiAcctNbrLoanReceive,'')  -- LOAN / PULL
+																  WHEN ( TACT.OpsAction = 'DELIVER' ) THEN ISNULL(TACC.CitiAcctNbrLoanDeliver,'')  -- LOAN / NEW     
+																  ELSE ''  
+															 END))
+						   OR 
+						   ( 
+							  ( TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT) ) AND
+						      ( ISNULL(TOPSHDR.EuroclearAccount,'') = (CASE WHEN ( TACT.OpsAction = 'RECEIVE' ) THEN ISNULL(TACC.EuroclearAcctNbrLoanReceive,'')  -- LOAN / PULL
+																		    WHEN ( TACT.OpsAction = 'DELIVER' ) THEN ISNULL(TACC.EuroclearAcctNbrLoanDeliver,'')  -- LOAN / NEW     
+																			ELSE ''  
+																	   END) )
+						   ) 
+						)
+					)					
+					OR
+					(
+						@Identifier = @EUROCLEAR_IDENTIFIER
+						AND ISNULL(TACT.IsFICCMatched, 0) = 0 
+						AND TACT.IsTripartyRepo = 0
+						AND TOPSHDR.BGNREF = TACT.BGNREF 
+						AND TOPSHDR.AcctNbr = TACT.AcctNbr
+						AND ISNULL(TOPSHDR.AcctGrpID, 0) = CASE WHEN TACT.TradeType = @TRADE_TYPE_SECLEND THEN ISNULL(TACC.AcctGrpID, 0)
+																 ELSE ISNULL(TOPSHDR.AcctGrpID, 0)
+															END
+						AND ( ISNULL(TOPSHDR.EuroclearAccount,'') = (CASE WHEN ( TACT.OpsAction = 'RECEIVE' ) THEN ISNULL(TACC.EuroclearAcctNbrLoanReceive,'')  -- LOAN / PULL
+														WHEN ( TACT.OpsAction = 'DELIVER' ) THEN ISNULL(TACC.EuroclearAcctNbrLoanDeliver,'')  -- LOAN / NEW     
+													ELSE ''  
+													END)
+							)
+					)					
+				)
+
+			LEFT JOIN #TMP_FICC_OBLIGATIONS_SETTLED AS TMP_FICC_OBL_HDR
+				ON ( TMP_FICC_OBL_HDR.AsOfDate = @BatchRunDate ) AND
+				   ( TMP_FICC_OBL_HDR.SecCode = TACT.SecCode )   AND
+				   ( TMP_FICC_OBL_HDR.SettlementDate =  CASE WHEN TACT.TOE IN ( 'PSL','RSL' ) THEN TACT.ProcDate 
+															 ELSE ISNULL(TACT.OldTermDate, ISNULL(TLN.LoanDate, TMP_CONF.ProcDate))
+															 END ) AND			  			  			
+			   
+				   ( ISNULL(TACT.IsFICCMatched, 0) = 1 ) AND
+				   ( TMP_FICC_OBL_HDR.ClientFICCID = TACT.ClientFICCID )					
+
+			LEFT JOIN #TMP_SWIFT_STATUS SWMSGST 
+				ON ( TOPSHDR.HeaderID = SWMSGST.SettlementStatusHeaderID ) AND
+				   ( TACT.AcctNbr = CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER THEN SWMSGST.AcctNbr 
+										 ELSE TACT.AcctNbr 
+										 END ) 
+			LEFT JOIN #TMP_REV_REPO_SWIFT_STATUS TRRSS
+				ON ( TOPSHDR.HeaderID = TRRSS.SettlementStatusHeaderID 
+						AND TACT.RRLinkRefNbr IS NOT NULL)--TODO CheCK WHETHER LOANS WHICH ARE MT543/MT541 for same BGNRef as MT542 amd MT540 are coming up		
+			LEFT JOIN #TMP_CANCEL_SWITCH_SWIFT_STATUS CANCSWMSGST 
+				ON ( TOPSHDR.HeaderID = CANCSWMSGST.SettlementStatusHeaderID  )
+			LEFT JOIN #TMP_MT530_SWIFT_STATUS MT530SWMSGST 
+				ON ( TOPSHDR.HeaderID = MT530SWMSGST.SettlementStatusHeaderID  )
+
+	WHERE 
+		( TACT.IsCollateral = 0 )    AND  
+		( TACT.IsOutgoingColl = 0 )  AND 
+		( ( TACT.IsTripartyRepo = 1 ) OR ( TACT.POID = 0 ) OR ( TACT.NetFaceAmtChange != 0 ) )
+		 	
+	--=========================================================================================================================================================================================================
+	--FICC : UPDATE #TMP_FICC_ACTIVITY_LOAN FOR FEDSTATUS COLUMN. Flow FedStatus from FICC TAB.
+	--=========================================================================================================================================================================================================
+	UPDATE 
+		#TMP_ACT_LOAN
+	SET 
+		#TMP_ACT_LOAN.FedStatus = SWST.FEDStatus
+	FROM
+		#TMP_ACTIVITY_LOAN AS #TMP_ACT_LOAN
+	INNER JOIN
+		(
+			SELECT 
+				SettlementDate, 
+				SecCode, 
+				ClientFICCID, 
+				ISNULL(FEDStatus,0) AS FEDStatus,
+				ROW_NO = ROW_NUMBER() OVER (
+											PARTITION BY 
+												SettlementDate, 
+												SecCode, 
+												ClientFICCID 
+											ORDER BY   
+													CASE ISNULL(FEDStatus,0) WHEN 2 THEN 1 -- Failed 
+																		WHEN 0 THEN 2 -- Open
+																		ELSE 3 -- Settled
+													END 
+											)
+			FROM 
+				#TMP_ACTIVITY_LOAN 
+			WHERE 
+				ISNULL(IsFICCMatched,0) = 1
+		) SWST
+	ON 
+		( ISNULL(#TMP_ACT_LOAN.ClientFICCID,'') = SWST.ClientFICCID ) AND 
+		( #TMP_ACT_LOAN.SecCode = SWST.SecCode ) AND
+		( #TMP_ACT_LOAN.SettlementDate = SWST.SettlementDate )
+	WHERE 
+		( ROW_NO = 1 )
+		AND ISNULL(#TMP_ACT_LOAN.IsFICCMatched,0) = 1
+		
+	--=========================================================================================================================================================================================================
+	--FICC : Store all FICC Loans into #TMP_FICC_ACTIVITY_LOAN
+	--=========================================================================================================================================================================================================S
+	SELECT 
+		  ROW_NUMBER() OVER (ORDER BY ClientFICCID, SecCode, Category, TxnRefNbr) AS RowNum,
+		  TACTLN.*, 
+		  FICCSystemPrice = ISNULL(TMP_FICC_MRO_NETTED_SUMMARY.FICCSystemPrice,0) , 
+		  FICCSystemValue = TACTLN.FaceAmount * ISNULL(TMP_FICC_MRO_NETTED_SUMMARY.FICCSystemPrice,0) / 100, 
+		  ContractPrincipal = FaceAmount * Price / 100
+	INTO 
+		#TMP_FICC_ACTIVITY_LOAN
+	FROM
+		#TMP_ACTIVITY_LOAN	AS TACTLN 
+		LEFT JOIN 
+			( 
+				SELECT ParticipantID, CusipNumber, 
+				FICCSystemPrice = CASE WHEN NextDayPosition = 0 THEN  0
+								  ELSE ( CONVERT(DECIMAL(21,10),TotalAmount )/ CONVERT(DECIMAL(21,10), NextDayPosition) ) * 100
+								  END
+				FROM #TMP_FICC_NET_SUMMARY 
+
+			) AS TMP_FICC_MRO_NETTED_SUMMARY 
+		ON 
+			( ISNULL(TACTLN.ClientFICCID,'') = TMP_FICC_MRO_NETTED_SUMMARY.ParticipantID ) AND 
+			( TACTLN.SecCode = TMP_FICC_MRO_NETTED_SUMMARY .CusipNumber )
+	WHERE 
+		( ISNULL(TACTLN.IsFICCMatched, 0) = 1 )  
+
+	--=========================================================================================================================================================================================================
+	--FICC : Net all FICC loans into #TMP_FICC_NETTED_ACTIVITY_LOAN
+	--=========================================================================================================================================================================================================S
+	SELECT
+		TMP_FICC_MAX_CHG.TxnRefNbr, 
+		TMP_FICC_MAX_CHG.AcctNbr,
+		TMP_NETTED_ACT.SecCode, 
+		TMP_NETTED_ACT.FaceAmtChange,
+		TMP_BRK_GRP.BrkGrpCode,
+		TMP_BRK_GRP.BrkGrpName, 
+		TMP_FICC_MAX_CHG.BrkNbr, 
+		TMP_FICC_MAX_CHG.BucketSecType, 
+		OpsAction = CASE WHEN  ( TMP_NETTED_ACT.FaceAmtChange > 0  ) THEN 'DELIVER'
+						 ELSE 'RECEIVE' 
+						 END,
+		TMP_FICC_MAX_CHG.AcctCode, 
+		TMP_FICC_MAX_CHG.TradeType, 
+		TMP_FICC_MAX_CHG.LoanType, 
+		TMP_FICC_MAX_CHG.CouponRate, 
+		TMP_FICC_MAX_CHG.SecDueDate, 
+		TMP_FICC_MAX_CHG.SecurityCode, 
+		FaceAmount = ABS(TMP_NETTED_ACT.FaceAmtChange),
+		TMP_FICC_MAX_CHG.Price, 
+		TMP_NETTED_ACT.NetAmount,
+		Category = CASE WHEN TMP_NETTED_ACT.FaceAmtChange > 0 THEN 'NEW' 
+						ELSE 'PULL' 
+						END, 
+		TOE = TMP_FICC_MAX_CHG.TOE, 
+		TMP_FICC_MAX_CHG.TripartyGrpID,
+		TMP_FICC_MAX_CHG.TriPartyGrpDesc, 
+		TMP_FICC_MAX_CHG.IsTermRepo,
+		TMP_FICC_MAX_CHG.AcctGrpID,
+		TMP_FICC_MAX_CHG.AcctGrpName,
+		TMP_FICC_MAX_CHG.Notes,
+		TMP_FICC_MAX_CHG.TripartyRepoBankName,
+		TMP_FICC_MAX_CHG.TripartyRepoShellNbr, 
+		TMP_FICC_MAX_CHG.IsCloseout, 
+		TMP_FICC_MAX_CHG.IsFICCMatched,
+		TMP_NETTED_ACT.ClientFICCID,
+		TMP_FICC_MAX_CHG.FICCBroker,
+		TMP_NETTED_ACT.BatchRunDate,
+		TMP_NETTED_ACT.RebPremAmtAcc,
+		TMP_NETTED_ACT.AccruedRebate, 
+		TMP_NETTED_ACT.Principal,
+		TMP_FICC_MAX_CHG.FICCSystemPrice,
+		TMP_NETTED_ACT.FICCSystemValue, 
+		TMP_NETTED_ACT.ContractPrincipal ,
+		TMP_FICC_MAX_CHG.BroadridgeRef ,
+		TMP_FICC_MAX_CHG.CollCCYCode,
+		TMP_FICC_MAX_CHG.BrkName, 
+		TMP_FICC_MAX_CHG.BrkCrGrpId, 
+		TMP_FICC_MAX_CHG.BrkGrpID, 
+		TMP_FICC_MAX_CHG.BrkID, 
+		TMP_FICC_MAX_CHG.DVPFOP, 
+		TMP_FICC_MAX_CHG.TradePrice, 
+		TMP_FICC_MAX_CHG.G1NetExchange, 
+		FICCNetExchange = TMP_NETTED_ACT.FICCSystemValue, 
+		TMP_NETTED_ACT.NetFaceAmtChange,
+		TMP_FICC_MAX_CHG.Transmit, 
+		TMP_FICC_MAX_CHG.CitiAccount,
+		TMP_FICC_MAX_CHG.TripartyRepo, 
+		TMP_FICC_MAX_CHG.ManualSettle, 
+		TMP_FICC_MAX_CHG.FedStatus,	
+		TMP_FICC_MAX_CHG.SettlementAmount,
+		TMP_FICC_MAX_CHG.TradeDate,
+		TMP_FICC_MAX_CHG.SettlementDate,
+		TMP_FICC_MAX_CHG.MaturityDate,
+		TMP_FICC_MAX_CHG.IssueDate,
+		TMP_FICC_MAX_CHG.InterestPayable,
+		TMP_FICC_MAX_CHG.CUSIP,
+		TMP_FICC_MAX_CHG.SecurityDesc,
+		TMP_FICC_MAX_CHG.TxnSeqNbr,
+		TMP_FICC_MAX_CHG.SwitchStatus,		
+		TMP_FICC_MAX_CHG.SwiftStatus,
+		TMP_FICC_MAX_CHG.BGNREF,
+		TMP_FICC_MAX_CHG.SwiftMsgID,
+		TMP_FICC_MAX_CHG.TxnType,
+		TMP_FICC_MAX_CHG.EqlEquiLendID, 
+		TMP_FICC_MAX_CHG.Mnemonic,
+		TMP_FICC_MAX_CHG.RRLinkRefNbr,
+		TMP_FICC_MAX_CHG.LoanStatus,
+		TMP_FICC_MAX_CHG.DEAG_REAG_Option, 
+		TMP_FICC_MAX_CHG.DEAG_REAG_PartyVal, 
+		TMP_FICC_MAX_CHG.DEAG_REAG_SafeAcct, 
+		TMP_FICC_MAX_CHG.SELL_BUYR_Option, 
+		TMP_FICC_MAX_CHG.SELL_BUYR_PartyVal, 
+		TMP_FICC_MAX_CHG.SELL_BUYR_SafeAcct, 
+		TMP_FICC_MAX_CHG.PSET_Option, 
+		TMP_FICC_MAX_CHG.PSET_PartyVal,
+		TMP_FICC_MAX_CHG.FIAC_SafekeepingAcct,
+		TMP_FICC_MAX_CHG.ProductId,
+		TMP_FICC_MAX_CHG.PrincipalShortName,
+		TMP_FICC_MAX_CHG.ProductName, 
+		TMP_FICC_MAX_CHG.ProductLine, 
+		TMP_FICC_MAX_CHG.ProductAcctGrpId, 
+		TMP_FICC_MAX_CHG.PrincipalRiskID, 
+		TMP_FICC_MAX_CHG.PrincipalRisk,
+		TMP_FICC_MAX_CHG.EuroclearAccount,
+		TMP_FICC_MAX_CHG.ClearAgentNbr,		
+		TMP_FICC_MAX_CHG.CancelSwitchStatus,
+		TMP_FICC_MAX_CHG.MT530SwitchStatus,
+		TMP_FICC_MAX_CHG.CancelSwitchSwiftStatus,
+		TMP_FICC_MAX_CHG.MT530SwiftStatus,
+		TMP_FICC_MAX_CHG.TxnSuffix,
+		TMP_FICC_MAX_CHG.EuroclearStatus
+	INTO #TMP_FICC_NETTED_ACTIVITY_LOAN
+	FROM
+		(  SELECT 
+				TMP_ACT.SecCode, TMP_ACT.IsFICCMatched, TMP_ACT.ClientFICCID, TMP_ACT.BatchRunDate, TMP_ACT.CollCCYCode,
+				FaceAmtChange = SUM(FaceAmtChange), 
+				FaceAmount = ABS(SUM(FaceAmtChange)),
+				NetAmount  = SUM(NetAmount),
+				RebPremAmtAcc = SUM(RebPremAmtAcc), 
+				AccruedRebate = SUM(AccruedRebate), 
+				Principal = SUM(NetAmount),
+				FICCSystemValue = SUM(FICCSystemValue),
+				ContractPrincipal = SUM(NetAmount), 
+				NetFaceAmtChange = SUM(NetFaceAmtChange),
+				TMP_ACT.ProductId,
+				TMP_ACT.PrincipalShortName,
+				TMP_ACT.ProductName,
+				TMP_ACT.ProductLine,
+				TMP_ACT.ProductAcctGrpId,
+				TMP_ACT.PrincipalRiskID,
+				TMP_ACT.PrincipalRisk
+			FROM 
+				#TMP_FICC_ACTIVITY_LOAN AS TMP_ACT
+				INNER JOIN	#TMP_BROKER  AS TMP_BRK
+					ON ( GLOBALONE.dbo.f_FormatFICCBrokerNbr(TMP_ACT.BrkNbr , TMP_ACT.ClientFICCID, 1 ) = TMP_BRK.BrkNbr )
+				INNER JOIN #TMP_BROKER_GROUP AS TMP_BRK_GRP
+					ON ( TMP_BRK.BrkGrpID = TMP_BRK_GRP.BrkGrpID )
+			GROUP BY 
+				TMP_ACT.SecCode,
+				TMP_ACT.IsFICCMatched,
+				TMP_ACT.ClientFICCID,
+				TMP_ACT.FICCBroker,
+				TMP_ACT.BatchRunDate ,
+				TMP_ACT.CollCCYCode,
+				TMP_ACT.ProductId,
+				TMP_ACT.PrincipalShortName,
+				TMP_ACT.ProductName,
+				TMP_ACT.ProductLine,
+				TMP_ACT.ProductAcctGrpId,
+				TMP_ACT.PrincipalRiskID,
+				TMP_ACT.PrincipalRisk    
+	
+		) AS TMP_NETTED_ACT
+
+		INNER JOIN 
+				( SELECT BatchRunDate, TxnRefNbr, AcctNbr, AcctCode, BrkNbr, FICCBroker, ClientFICCID, IsFICCMatched, 
+							SecCode, BucketSecType, TOE, FICCSystemPrice, Price,TradeType, LoanType, CouponRate, SecDueDate, SecurityCode, BroadridgeRef,
+							TripartyGrpID, TriPartyGrpDesc, IsTermRepo, AcctGrpID, AcctGrpName, Notes, TripartyRepoBankName, TripartyRepoShellNbr, 
+							IsCloseout, CollCCYCode,BrkName, BrkCrGrpId, BrkGrpID, BrkID, DVPFOP, TradePrice, G1NetExchange, Transmit, 
+							CitiAccount ,TripartyRepo, ManualSettle, FedStatus, SettlementAmount, TradeDate, SettlementDate, MaturityDate, IssueDate,
+							InterestPayable, CUSIP, SecurityDesc, TxnSeqNbr, SwitchStatus, SwiftStatus, BGNREF, SwiftMsgID, TxnType, EqlEquiLendID, Mnemonic,
+							ROW_NUMBER() OVER ( PARTITION BY ClientFICCID, SecCode 
+												ORDER BY ABS(FaceAmtChange) DESC) AS ROW_NO, RRLinkRefNbr, LoanStatus, DEAG_REAG_Option, DEAG_REAG_PartyVal, 
+							DEAG_REAG_SafeAcct, SELL_BUYR_Option, SELL_BUYR_PartyVal, SELL_BUYR_SafeAcct, PSET_Option, PSET_PartyVal, FIAC_SafekeepingAcct,
+							ProductId, PrincipalShortName, ProductName, ProductLine, ProductAcctGrpId, PrincipalRiskID,	PrincipalRisk, 
+							EuroclearAccount, ClearAgentNbr, CancelSwitchStatus, MT530SwitchStatus, CancelSwitchSwiftStatus, MT530SwiftStatus, TxnSuffix, EuroclearStatus	  
+				  FROM #TMP_FICC_ACTIVITY_LOAN ) AS TMP_FICC_MAX_CHG
+			ON 
+				( TMP_NETTED_ACT.BatchRunDate = TMP_FICC_MAX_CHG.BatchRunDate )   AND 
+				( TMP_NETTED_ACT.IsFICCMatched = TMP_FICC_MAX_CHG.IsFICCMatched ) AND 
+				( TMP_NETTED_ACT.ClientFICCID = TMP_FICC_MAX_CHG.ClientFICCID )   AND 
+				( TMP_NETTED_ACT.SecCode = TMP_FICC_MAX_CHG.SecCode )			  AND
+				( TMP_NETTED_ACT.CollCCYCode = TMP_FICC_MAX_CHG.CollCCYCode )	  AND 
+				( TMP_FICC_MAX_CHG.ROW_NO = 1 )
+					
+		INNER JOIN	#TMP_BROKER  AS TMP_BRK
+			ON ( GLOBALONE.dbo.f_FormatFICCBrokerNbr(TMP_FICC_MAX_CHG.BrkNbr, TMP_FICC_MAX_CHG.ClientFICCID, 1 ) = TMP_BRK.BrkNbr )
+		
+		INNER JOIN #TMP_BROKER_GROUP AS TMP_BRK_GRP
+			ON ( TMP_BRK.BrkGrpID = TMP_BRK_GRP.BrkGrpID )
+	WHERE
+		( TMP_NETTED_ACT.FaceAmtChange != 0 )
+
+
+
+	SELECT TxnRefNbr, AcctNbr, SecCode, FaceAmtChange, BrkGrpCode, BrkGrpName,  BrkNbr,  BucketSecType, OpsAction,  AcctCode, TradeType, LoanType, CouponRate, SecDueDate, SecurityCode, 
+		   FaceAmount, Price,  NetAmount, Category ,  TOE,  TripartyGrpID, TriPartyGrpDesc, IsTermRepo, AcctGrpID, AcctGrpName, Notes, TripartyRepoBankName, TripartyRepoShellNbr, 
+		   IsCloseout,  IsFICCMatched, ClientFICCID, FICCBroker, BatchRunDate, RebPremAmtAcc, AccruedRebate,  Principal, FICCSystemPrice, FICCSystemValue, ContractPrincipal ,
+		   BroadridgeRef, CollCCYCode, CONVERT(BIT,0) AS IsFreeColl,BrkName, BrkCrGrpId, BrkGrpID, BrkID, DVPFOP, TradePrice, G1NetExchange, FICCNetExchange, 
+		   Transmit, CitiAccount ,TripartyRepo, ManualSettle, FedStatus, SettlementAmount, TradeDate, SettlementDate, MaturityDate, IssueDate,
+		   InterestPayable, CUSIP, SecurityDesc, TxnSeqNbr, SwitchStatus, SwiftStatus, BGNREF, SwiftMsgID, TxnType, EqlEquiLendID, Mnemonic, 
+		   NetFaceAmtChange, RRLinkRefNbr, LoanStatus, DEAG_REAG_Option, DEAG_REAG_PartyVal, DEAG_REAG_SafeAcct, SELL_BUYR_Option, SELL_BUYR_PartyVal, 
+		   SELL_BUYR_SafeAcct, PSET_Option, PSET_PartyVal, FIAC_SafekeepingAcct,
+		   ProductId, PrincipalShortName, ProductName, ProductLine, ProductAcctGrpId, PrincipalRiskID, PrincipalRisk, 
+		   EuroclearAccount, ClearAgentNbr, CancelSwitchStatus, MT530SwitchStatus, CancelSwitchSwiftStatus, MT530SwiftStatus, TxnSuffix, EuroclearStatus
+	INTO 
+		#TMP_ACTIVITY_RESULT
+	FROM 
+		#TMP_FICC_NETTED_ACTIVITY_LOAN AS TMP_FICC_ACT
+	
+	UNION ALL
+	
+	SELECT 
+		  TxnRefNbr, AcctNbr, SecCode, FaceAmtChange, BrkGrpCode, BrkGrpName,  BrkNbr,  BucketSecType, OpsAction,  AcctCode, TradeType, LoanType, CouponRate, SecDueDate, SecurityCode, 
+		  FaceAmount, Price,  NetAmount, Category ,  TOE,  TripartyGrpID, TriPartyGrpDesc, IsTermRepo, AcctGrpID, AcctGrpName, Notes, TripartyRepoBankName, TripartyRepoShellNbr, 
+		  IsCloseout,  IsFICCMatched, ClientFICCID, FICCBroker, BatchRunDate, RebPremAmtAcc, AccruedRebate,  Principal, FICCSystemPrice = 0, FICCSystemValue = 0, ContractPrincipal = 0 ,
+		  BroadridgeRef, TMP_ACT.CollCCYCode, CONVERT(BIT,0) AS IsFreeColl,BrkName, BrkCrGrpId, BrkGrpID, BrkID, DVPFOP, TradePrice, G1NetExchange, FICCNetExchange, 
+		  Transmit, CitiAccount ,TripartyRepo, ManualSettle, FedStatus, SettlementAmount, TradeDate, SettlementDate, MaturityDate, IssueDate, InterestPayable, CUSIP, SecurityDesc,
+		  TxnSeqNbr, SwitchStatus, SwiftStatus, BGNREF, SwiftMsgID, TxnType, EqlEquiLendID, Mnemonic, 
+		  NetFaceAmtChange, RRLinkRefNbr, LoanStatus, DEAG_REAG_Option, DEAG_REAG_PartyVal, DEAG_REAG_SafeAcct, SELL_BUYR_Option, SELL_BUYR_PartyVal, 
+		  SELL_BUYR_SafeAcct, PSET_Option, PSET_PartyVal, FIAC_SafekeepingAcct,
+		  ProductId, PrincipalShortName, ProductName, ProductLine, ProductAcctGrpId, PrincipalRiskID, PrincipalRisk, 
+		  EuroclearAccount, ClearAgentNbr, CancelSwitchStatus, MT530SwitchStatus, CancelSwitchSwiftStatus, MT530SwiftStatus, TxnSuffix, EuroclearStatus
+	FROM 
+		#TMP_ACTIVITY_LOAN	AS TMP_ACT
+	WHERE 
+		( ISNULL(TMP_ACT.IsFICCMatched, 0) = 0 )  AND 
+		( TMP_ACT.IsTripartyRepo = 0 )  AND 
+		(
+			CASE 
+				WHEN ( TMP_ACT.BatchRunDate = @BatchRunDate ) THEN 	 1
+				WHEN ( TMP_ACT.BatchRunDate < @BatchRunDate )  AND 
+						EXISTS ( SELECT * FROM #TMP_SETTLEMENTS_MARKED_FAILED AS TMP_SETL
+								 WHERE ( TMP_SETL.DateMarkedAsFailed = TMP_ACT.BatchRunDate ) AND 
+								       ( TMP_SETL.BGNREF = TMP_ACT.BGNREF )  AND 
+									   ( 
+											( ISNULL(TMP_SETL.AcctNbr,'') = '' )  OR 
+											( ISNULL(TMP_SETL.AcctNbr,'') = ISNULL(TMP_ACT.AcctNbr,'')  )
+									   ) 
+							   ) THEN 	 1
+				ELSE 0
+				END
+		) = 1
+
+
+	--=========================================================================================================================================================================================================
+	--TRIPARTY REPOS : Store all Triparty Repo Loans into #TMP_TRIPARTY_REPO_LOAN
+	--=========================================================================================================================================================================================================
+	
+	SELECT 
+		TMP_TP_REPO_ACT.*
+	INTO #TMP_TRIPARTY_REPO_LOAN
+	FROM 
+		#TMP_ACTIVITY_LOAN AS TMP_TP_REPO_ACT
+		INNER JOIN
+		( 
+			SELECT BatchRunDate, TripartyRepoBankName, SecCode, NetFaceAmtChange = SUM(FaceAmtChange)
+			FROM #TMP_ACTIVITY_LOAN 
+			WHERE (  BatchRunDate = @BatchRunDate ) AND ( IsTripartyRepo = 1 )
+			GROUP BY BatchRunDate, TripartyRepoBankName, SecCode 
+			HAVING ( SUM(FaceAmtChange) > 0 )		
+		
+		) AS TMP_TP_REPO_NET
+
+		ON 
+		   ( TMP_TP_REPO_NET.BatchRunDate = TMP_TP_REPO_ACT.BatchRunDate ) AND 
+	       ( TMP_TP_REPO_NET.TripartyRepoBankName = TMP_TP_REPO_ACT.TripartyRepoBankName ) AND 
+		   ( TMP_TP_REPO_NET.SecCode = TMP_TP_REPO_ACT.SecCode )  
+	WHERE 
+		( TMP_TP_REPO_ACT.BatchRunDate = @BatchRunDate )  AND 
+		( TMP_TP_REPO_ACT.IsTripartyRepo = 1  ) 
+	
+
+	UNION ALL
+
+	SELECT 
+		TMP_TP_REPO_ACT.*
+	FROM 
+		#TMP_ACTIVITY_LOAN AS TMP_TP_REPO_ACT
+		INNER JOIN
+		( 
+			SELECT ProcDate, TripartyRepoBankName, SecCode, NetFaceAmtChange = SUM(FaceAmtChange)
+			FROM #TMP_ACTIVITY_LOAN AS TMP_PREV_TP_REPO_ACT
+			WHERE ( ProcDate = @PrevBusinessDate )  AND ( IsTripartyRepo = 1 )
+			GROUP BY ProcDate, TripartyRepoBankName, SecCode 
+			HAVING ( SUM(FaceAmtChange) < 0 )
+		
+		) AS TMP_TP_REPO_NET
+		ON 
+		   ( TMP_TP_REPO_NET.ProcDate = TMP_TP_REPO_ACT.ProcDate ) AND 
+	       ( TMP_TP_REPO_NET.TripartyRepoBankName = TMP_TP_REPO_ACT.TripartyRepoBankName ) AND 
+		   ( TMP_TP_REPO_NET.SecCode = TMP_TP_REPO_ACT.SecCode )  
+
+	WHERE 
+		( TMP_TP_REPO_ACT.ProcDate = @PrevBusinessDate )  AND 
+		( TMP_TP_REPO_ACT.IsTripartyRepo = 1  ) 
+
+	SELECT
+		TMP_TRIPARTY_REPO_MAX_CHG.TxnRefNbr, 
+		TMP_TRIPARTY_REPO_MAX_CHG.AcctNbr,
+		TMP_NETTED_ACT.SecCode, 
+		TMP_NETTED_ACT.FaceAmtChange,
+		TMP_BRK_GRP.BrkGrpCode,
+		TMP_BRK_GRP.BrkGrpName, 
+		TMP_TRIPARTY_REPO_MAX_CHG.BrkNbr, 
+		TMP_TRIPARTY_REPO_MAX_CHG.BucketSecType, 
+		OpsAction = CASE WHEN  ( TMP_NETTED_ACT.FaceAmtChange > 0  ) THEN 'DELIVER'
+						 ELSE 'RECEIVE' 
+						 END,
+		TMP_TRIPARTY_REPO_MAX_CHG.AcctCode, 
+		TMP_TRIPARTY_REPO_MAX_CHG.TradeType, 
+		TMP_TRIPARTY_REPO_MAX_CHG.LoanType,
+		TMP_TRIPARTY_REPO_MAX_CHG.CouponRate, 
+		TMP_TRIPARTY_REPO_MAX_CHG.SecDueDate, 
+		TMP_TRIPARTY_REPO_MAX_CHG.SecurityCode, 
+		FaceAmount = ABS(TMP_NETTED_ACT.FaceAmtChange),
+		TMP_TRIPARTY_REPO_MAX_CHG.Price, 
+		TMP_NETTED_ACT.NetAmount,
+		Category = CASE WHEN TMP_NETTED_ACT.FaceAmtChange > 0 THEN 'NEW' 
+						ELSE 'PULL' 
+						END, 
+		TOE = TMP_TRIPARTY_REPO_MAX_CHG.TOE, 
+		TMP_TRIPARTY_REPO_MAX_CHG.TripartyGrpID,
+		TMP_TRIPARTY_REPO_MAX_CHG.TriPartyGrpDesc, 
+		TMP_TRIPARTY_REPO_MAX_CHG.IsTermRepo,
+		TMP_TRIPARTY_REPO_MAX_CHG.AcctGrpID,
+		TMP_TRIPARTY_REPO_MAX_CHG.AcctGrpName,
+		TMP_TRIPARTY_REPO_MAX_CHG.Notes,
+		TMP_TRIPARTY_REPO_MAX_CHG.TripartyRepoBankName,
+		TMP_TRIPARTY_REPO_MAX_CHG.TripartyRepoShellNbr, 
+		TMP_TRIPARTY_REPO_MAX_CHG.IsCloseout, 
+		IsFICCMatched = CONVERT(BIT,0),
+		ClientFICCID = NULL,
+		FICCBroker= NULL,
+		TMP_NETTED_ACT.BatchRunDate,
+		TMP_NETTED_ACT.RebPremAmtAcc,
+		TMP_NETTED_ACT.AccruedRebate, 
+		TMP_NETTED_ACT.Principal,
+		FICCSystemPrice = 0,
+		FICCSystemValue = 0, 
+		ContractPrincipal  = 0,
+		TMP_NETTED_ACT.NetFaceAmtChange,
+		TMP_TRIPARTY_REPO_MAX_CHG.BroadridgeRef,
+		TMP_TRIPARTY_REPO_MAX_CHG.CollCCYCode,
+		TMP_TRIPARTY_REPO_MAX_CHG.BrkName, 
+		TMP_TRIPARTY_REPO_MAX_CHG.BrkCrGrpId, 
+		TMP_TRIPARTY_REPO_MAX_CHG.BrkGrpID, 
+		TMP_TRIPARTY_REPO_MAX_CHG.BrkID, 
+		TMP_TRIPARTY_REPO_MAX_CHG.DVPFOP, 
+		TMP_TRIPARTY_REPO_MAX_CHG.TradePrice, 
+		TMP_TRIPARTY_REPO_MAX_CHG.G1NetExchange, 
+		TMP_TRIPARTY_REPO_MAX_CHG.FICCNetExchange, 
+		TMP_TRIPARTY_REPO_MAX_CHG.Transmit, 
+		TMP_TRIPARTY_REPO_MAX_CHG.CitiAccount,
+		TMP_TRIPARTY_REPO_MAX_CHG.TripartyRepo, 
+		TMP_TRIPARTY_REPO_MAX_CHG.ManualSettle, 
+		TMP_TRIPARTY_REPO_MAX_CHG.FedStatus,		
+		TMP_TRIPARTY_REPO_MAX_CHG.SettlementAmount,
+		TMP_TRIPARTY_REPO_MAX_CHG.TradeDate,
+		TMP_TRIPARTY_REPO_MAX_CHG.SettlementDate,
+		TMP_TRIPARTY_REPO_MAX_CHG.MaturityDate,
+		TMP_TRIPARTY_REPO_MAX_CHG.IssueDate,
+		TMP_TRIPARTY_REPO_MAX_CHG.InterestPayable,
+		TMP_TRIPARTY_REPO_MAX_CHG.CUSIP,
+		TMP_TRIPARTY_REPO_MAX_CHG.SecurityDesc,
+		TMP_TRIPARTY_REPO_MAX_CHG.TxnSeqNbr,
+		TMP_TRIPARTY_REPO_MAX_CHG.SwitchStatus,
+		TMP_TRIPARTY_REPO_MAX_CHG.SwiftStatus,
+		TMP_TRIPARTY_REPO_MAX_CHG.BGNREF,
+		TMP_TRIPARTY_REPO_MAX_CHG.SwiftMsgID,
+		TMP_TRIPARTY_REPO_MAX_CHG.TxnType,
+		TMP_TRIPARTY_REPO_MAX_CHG.EqlEquiLendID, 
+		TMP_TRIPARTY_REPO_MAX_CHG.Mnemonic,
+		TMP_TRIPARTY_REPO_MAX_CHG.RRLinkRefNbr,
+		TMP_TRIPARTY_REPO_MAX_CHG.LoanStatus, 
+		TMP_TRIPARTY_REPO_MAX_CHG.DEAG_REAG_Option, 
+		TMP_TRIPARTY_REPO_MAX_CHG.DEAG_REAG_PartyVal, 
+		TMP_TRIPARTY_REPO_MAX_CHG.DEAG_REAG_SafeAcct, 
+		TMP_TRIPARTY_REPO_MAX_CHG.SELL_BUYR_Option, 
+		TMP_TRIPARTY_REPO_MAX_CHG.SELL_BUYR_PartyVal, 
+		TMP_TRIPARTY_REPO_MAX_CHG.SELL_BUYR_SafeAcct, 
+		TMP_TRIPARTY_REPO_MAX_CHG.PSET_Option, 
+		TMP_TRIPARTY_REPO_MAX_CHG.PSET_PartyVal,
+		TMP_TRIPARTY_REPO_MAX_CHG.FIAC_SafekeepingAcct,
+		TMP_TRIPARTY_REPO_MAX_CHG.ProductId, 
+		TMP_TRIPARTY_REPO_MAX_CHG.PrincipalShortName, 
+		TMP_TRIPARTY_REPO_MAX_CHG.ProductName, 
+		TMP_TRIPARTY_REPO_MAX_CHG.ProductLine, 
+		TMP_TRIPARTY_REPO_MAX_CHG.ProductAcctGrpId, 
+		TMP_TRIPARTY_REPO_MAX_CHG.PrincipalRiskID,	
+		TMP_TRIPARTY_REPO_MAX_CHG.PrincipalRisk,		
+		TMP_TRIPARTY_REPO_MAX_CHG.EuroclearAccount,
+		TMP_TRIPARTY_REPO_MAX_CHG.ClearAgentNbr,
+		TMP_TRIPARTY_REPO_MAX_CHG.CancelSwitchStatus,
+		TMP_TRIPARTY_REPO_MAX_CHG.MT530SwitchStatus,
+		TMP_TRIPARTY_REPO_MAX_CHG.CancelSwitchSwiftStatus,
+		TMP_TRIPARTY_REPO_MAX_CHG.MT530SwiftStatus,		
+		TMP_TRIPARTY_REPO_MAX_CHG.TxnSuffix,
+		TMP_TRIPARTY_REPO_MAX_CHG.EuroclearStatus
+	INTO #TMP_TRIPARTY_REPO_NETTED_LOAN_ACTIVITY
+	FROM
+		(
+			SELECT 
+				TMP_ACT.BatchRunDate, 
+				TMP_ACT.TripartyRepoBankName,
+				TMP_ACT.SecCode, 
+				TMP_ACT.CollCCYCode, 
+				FaceAmtChange = SUM(ISNULL(FaceAmtChange,0)), 
+				FaceAmount = ABS(SUM(ISNULL(FaceAmtChange,0))),
+				NetAmount  = SUM(ISNULL(NetAmount,0)),
+				RebPremAmtAcc = SUM(ISNULL(RebPremAmtAcc,0)), 
+				AccruedRebate = SUM(ISNULL(AccruedRebate,0)), 
+				Principal = SUM(ISNULL(NetAmount,0)), 
+				NetFaceAmtChange = SUM(ISNULL(NetFaceAmtChange,0)) 
+			FROM 
+				#TMP_TRIPARTY_REPO_LOAN AS TMP_ACT
+			GROUP BY 
+				TMP_ACT.BatchRunDate, TMP_ACT.TripartyRepoBankName, TMP_ACT.SecCode, TMP_ACT.CollCCYCode
+			HAVING 
+				( SUM(FaceAmtChange) != 0 )
+		) AS TMP_NETTED_ACT
+
+	INNER JOIN 
+			( SELECT BatchRunDate, TxnRefNbr, AcctNbr, AcctCode, BrkNbr, TripartyRepoBankName, TripartyRepoShellNbr, 
+						SecCode, BucketSecType, TOE, Price,TradeType, LoanType, CouponRate, SecDueDate, SecurityCode, BroadridgeRef,
+						TripartyGrpID, TriPartyGrpDesc, IsTermRepo, AcctGrpID, AcctGrpName, Notes, IsCloseout, CollCCYCode,
+						BrkName, BrkCrGrpId, BrkGrpID, BrkID, DVPFOP, TradePrice, G1NetExchange, FICCNetExchange, Transmit, 
+						CitiAccount ,TripartyRepo, ManualSettle, FedStatus, SettlementAmount, TradeDate, SettlementDate, MaturityDate, IssueDate,
+						InterestPayable, CUSIP, SecurityDesc,TxnSeqNbr,SwitchStatus,SwiftStatus,BGNREF,SwiftMsgID, TxnType, EqlEquiLendID, Mnemonic,
+						ROW_NUMBER() OVER ( PARTITION BY BatchRunDate, TripartyRepoBankName, SecCode
+											ORDER BY ABS(FaceAmtChange) DESC) AS ROW_NO, RRLinkRefNbr, LoanStatus, DEAG_REAG_Option, DEAG_REAG_PartyVal, 
+						DEAG_REAG_SafeAcct, SELL_BUYR_Option, SELL_BUYR_PartyVal, SELL_BUYR_SafeAcct, PSET_Option, PSET_PartyVal, FIAC_SafekeepingAcct,
+						TMP_TP_REPO.ProductId, TMP_TP_REPO.PrincipalShortName, TMP_TP_REPO.ProductName, TMP_TP_REPO.ProductLine, TMP_TP_REPO.ProductAcctGrpId, TMP_TP_REPO.PrincipalRiskID,	TMP_TP_REPO.PrincipalRisk, 
+						EuroclearAccount, ClearAgentNbr, CancelSwitchStatus, MT530SwitchStatus, CancelSwitchSwiftStatus, MT530SwiftStatus, TxnSuffix, EuroclearStatus	
+				FROM #TMP_TRIPARTY_REPO_LOAN AS TMP_TP_REPO
+				WHERE NOT EXISTS ( SELECT 1 FROM #TMP_ACTIVITY_PAIROFF AS TMP_TP_REPO_PO
+									WHERE ( TMP_TP_REPO.TxnRefNbr  = TMP_TP_REPO_PO.TxnRefNbr ) AND 
+										( TMP_TP_REPO.AcctNbr  = TMP_TP_REPO_PO.AcctNbr ) AND 
+										( TMP_TP_REPO.FaceAmtChange  = TMP_TP_REPO_PO.FaceAmtChange ) )
+				  
+				) AS TMP_TRIPARTY_REPO_MAX_CHG
+	ON 
+		( TMP_NETTED_ACT.BatchRunDate = TMP_TRIPARTY_REPO_MAX_CHG.BatchRunDate )   AND 
+		( TMP_NETTED_ACT.TripartyRepoBankName = TMP_TRIPARTY_REPO_MAX_CHG.TripartyRepoBankName ) AND 
+		( TMP_NETTED_ACT.SecCode = TMP_TRIPARTY_REPO_MAX_CHG.SecCode ) AND  
+		( TMP_NETTED_ACT.CollCCYCode = TMP_TRIPARTY_REPO_MAX_CHG.CollCCYCode ) AND 
+		( TMP_TRIPARTY_REPO_MAX_CHG.ROW_NO = 1 ) 
+					
+	INNER JOIN	#TMP_BROKER  AS TMP_BRK
+		ON ( TMP_TRIPARTY_REPO_MAX_CHG.BrkNbr = TMP_BRK.BrkNbr )
+		
+	INNER JOIN #TMP_BROKER_GROUP AS TMP_BRK_GRP
+		ON ( TMP_BRK.BrkGrpID = TMP_BRK_GRP.BrkGrpID )
+
+
+	INSERT INTO #TMP_ACTIVITY_RESULT
+	( 
+		  TxnRefNbr, AcctNbr, SecCode, FaceAmtChange, BrkGrpCode, BrkGrpName,  BrkNbr,  BucketSecType, OpsAction,  AcctCode, TradeType, LoanType, CouponRate, SecDueDate, SecurityCode, 
+		  FaceAmount, Price,  NetAmount, Category ,  TOE,  TripartyGrpID, TriPartyGrpDesc, IsTermRepo, AcctGrpID, AcctGrpName, Notes, TripartyRepoBankName, TripartyRepoShellNbr, 
+		  IsCloseout,  IsFICCMatched, ClientFICCID, FICCBroker, BatchRunDate, RebPremAmtAcc, AccruedRebate,  Principal, FICCSystemPrice, FICCSystemValue, ContractPrincipal,
+		  BroadridgeRef, CollCCYCode, IsFreeColl, BrkName, BrkCrGrpId, BrkGrpID, BrkID, DVPFOP, TradePrice, G1NetExchange, FICCNetExchange, Transmit, CitiAccount,
+		  TripartyRepo, ManualSettle, FedStatus, SettlementAmount, TradeDate, SettlementDate, MaturityDate, IssueDate, InterestPayable, CUSIP, SecurityDesc,TxnSeqNbr,
+		  SwitchStatus,SwiftStatus,BGNREF,SwiftMsgID,TxnType, EqlEquiLendID, Mnemonic, NetFaceAmtChange, RRLinkRefNbr, LoanStatus, DEAG_REAG_Option, DEAG_REAG_PartyVal, 
+		  DEAG_REAG_SafeAcct, SELL_BUYR_Option, SELL_BUYR_PartyVal, SELL_BUYR_SafeAcct, PSET_Option, PSET_PartyVal, FIAC_SafekeepingAcct,
+		  ProductId, PrincipalShortName, ProductName, ProductLine, ProductAcctGrpId, PrincipalRiskID,	PrincipalRisk, 
+		  EuroclearAccount, ClearAgentNbr, CancelSwitchStatus, MT530SwitchStatus, CancelSwitchSwiftStatus, MT530SwiftStatus, TxnSuffix, EuroclearStatus
+	) 
+	SELECT 
+		TxnRefNbr, AcctNbr, SecCode, FaceAmtChange, BrkGrpCode, BrkGrpName,  BrkNbr,  BucketSecType, OpsAction,  AcctCode, TradeType, LoanType, CouponRate, SecDueDate, SecurityCode, 
+		  FaceAmount, Price,  NetAmount, Category ,  TOE,  TripartyGrpID, TriPartyGrpDesc, IsTermRepo, AcctGrpID, AcctGrpName, Notes, TripartyRepoBankName, TripartyRepoShellNbr, 
+		  IsCloseout,  IsFICCMatched, ClientFICCID, FICCBroker, BatchRunDate, RebPremAmtAcc, AccruedRebate,  Principal, FICCSystemPrice, FICCSystemValue, ContractPrincipal,
+		  BroadridgeRef, CollCCYCode, CONVERT(BIT,0) AS IsFreeColl, BrkName, BrkCrGrpId, BrkGrpID, BrkID, DVPFOP, TradePrice, G1NetExchange, FICCNetExchange, Transmit, CitiAccount,
+		  TripartyRepo, ManualSettle, FedStatus, SettlementAmount, TradeDate, SettlementDate, MaturityDate, IssueDate, InterestPayable, CUSIP, SecurityDesc, TxnSeqNbr,
+		  SwitchStatus, SwiftStatus,BGNREF,SwiftMsgID,TxnType, EqlEquiLendID, Mnemonic, NetFaceAmtChange, RRLinkRefNbr, LoanStatus, DEAG_REAG_Option, DEAG_REAG_PartyVal, 
+		  DEAG_REAG_SafeAcct, SELL_BUYR_Option, SELL_BUYR_PartyVal, SELL_BUYR_SafeAcct, PSET_Option, PSET_PartyVal, FIAC_SafekeepingAcct,
+		  ProductId, PrincipalShortName, ProductName, ProductLine, ProductAcctGrpId, PrincipalRiskID,	PrincipalRisk, 
+		  EuroclearAccount, ClearAgentNbr, CancelSwitchStatus, MT530SwitchStatus, CancelSwitchSwiftStatus, MT530SwiftStatus, TxnSuffix, EuroclearStatus
+	FROM 
+		#TMP_TRIPARTY_REPO_NETTED_LOAN_ACTIVITY
+
+	
+	
+	--========================================================================================================================================================
+	--Collaterals
+	--========================================================================================================================================================
+	DECLARE @BrkGrpCode AS VARCHAR(3)
+	 
+	SELECT @BrkGrpCode = dbo.f_GetDomainLookupValue('FICC_LOOKUP', 'BrkGrpCode')
+
+	SELECT 
+		TACT.TxnRefNbr,
+		BrkGrpCode = CASE WHEN ( ISNULL(TACT.IsFICCMatched, 0) = 1 ) THEN COALESCE(@BrkGrpCode,TBRKGRP.BrkGrpCode)
+					 ELSE TBRKGRP.BrkGrpCode END,
+		TBRKGRP.BrkGrpName,
+		OpsAction = CASE WHEN ( IsOutgoingColl = 0 ) AND ( FaceAmtChange > 0  ) THEN 'RECEIVE'
+						 WHEN ( IsOutgoingColl = 0 ) AND ( FaceAmtChange <= 0 ) THEN 'DELIVER'
+						 WHEN ( IsOutgoingColl = 1 ) AND ( FaceAmtChange > 0  ) THEN 'DELIVER'
+						 WHEN ( IsOutgoingColl = 1 ) AND ( FaceAmtChange <= 0 ) THEN 'RECEIVE'
+					END,
+		AcctCode = CASE WHEN TACT.AcctNbr = '200000032' THEN '85'
+						WHEN TACT.AcctNbr = '200000040' THEN '40'
+						ELSE TACT.AccountCode 
+				   END,
+		TradeType = TACT.TradeType,						 
+		TACT.LoanType,
+		TACT.CouponRate,
+		TACT.SecDueDate,
+		SecurityCode = CASE WHEN ( @DepoInd IN ( 'DTC','FED' ) ) THEN TSEC.CUSIP 
+							ELSE TSEC.ISIN 
+					   END,
+		FaceAmount = ABS(TACT.FaceAmtChange),
+		Price = TACT.NewPrice,
+		TACT.NetAmount,
+		Category = dbo.f_GetOperationSheetCategory(IsReturn, Toe),						
+		TACT.IsFreeColl, 
+		TACT.TOE, 
+		ISNULL(TACT.TripartyGrpID,0) AS TripartyGrpID,
+		ISNULL(TPGRP.TriPartyGrpDesc,'') AS TriPartyGrpDesc,
+		TACT.BrkNbr,
+		TOPSHDR.Notes,
+		TripartyRepoBankName = ISNULL(TMP_TP_REPO_BANK.ShortName,''),
+		TACT.TripartyRepoShellNbr AS TripartyRepoShellNbr,
+		IsFICCMatched = ISNULL(TACT.IsFICCMatched,0),
+		TACT.BroadridgeRef,
+		TACT.CollCCYCode AS CollCCYCode,
+		AcctNbr = TACT.AcctNbr,
+		SecCode = TSEC.SecCode,
+		TACT.FaceAmtChange,		
+		TACT.BucketSecType,
+		TACT.IsTermRepo, 
+		AcctGrpID = ISNULL(TACCGRP.AcctGrpID,0), 
+		AcctGrpName = ISNULL(TACCGRP.AcctGrpName,''),
+		ISNULL(IsCloseOut,0) AS IsCloseOut,
+		TACT.ClientFICCID, 
+		CASE WHEN ISNULL(TACT.IsFICCMatched,0) <> 0 THEN ISNULL(GLOBALONE.dbo.f_FormatFICCBrokerNbr(TACT.BrkNbr,TACT.ClientFICCId,ISNULL(TACT.IsFICCMatched,0)),'') ELSE NULL END AS FICCBroker,		
+		TACT.BatchRunDate, 
+		TACT.RebPremAmtAcc,
+		PLRB.RebPremAmtAcc AS AccruedRebate, 
+		PLRB.Principal,
+		FICCSystemPrice = 0, 
+		FICCSystemValue = 0, 
+		ContractPrincipal = 0,
+		TACT.BrkName,
+		TBRKGRP.BrkCrGrpId,
+		TBRKGRP.BrkGrpID,
+		TACT.BrkID,
+		CASE WHEN ISNULL(TACT.RRLinkRefNbr, '') = '' THEN CASE WHEN TACT.SecLocCode IN ( 'DD', 'SD' ) THEN 'vP'
+															   WHEN TACT.SecLocCode IN ( 'DX', 'SX' ) THEN 'Free'
+															   ELSE '' 
+														  END 
+			 ELSE 'vP' --Reverse Repo Ops view Trades displayed should be 'vP' 
+		END AS DVPFOP,
+		TradePrice =  TLN.TradePrice,
+		G1NetExchange = TACT.NetAmount,
+		FICCNetExchange = 0,
+		
+		Transmit = ISNULL(TACT.Transmit,'N'),
+		
+		CitiAccount = TACT.CitiAcct,
+
+		TripartyRepo = CASE WHEN ISNULL(TACT.IsTripartyRepo,0) = 0 THEN 'N' 
+					   ELSE 'Y' END,		
+		
+		ManualSettle = CASE WHEN ISNULL(TACT.Transmit,'N') = 'N' THEN 'Y' 
+					   ELSE 'N' END,
+
+		FedStatus = CASE WHEN ( TACT.Toe IN (@TOE_CANCELLED_LOAN_OR_BORROW, @TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) ) THEN 3
+						 ELSE ISNULL(TMP_FICC_OBL_HDR.FedStatus, TOPSHDR.FedStatus )
+						 END,
+
+		SettlementAmount = TACT.NetAmount,
+		TACT.TradeDate,
+		InterestPayable = CASE WHEN ( TACT.LoanType = 'C' ) THEN TACT.RebPremAmtAcc 
+						  ELSE 0 END,
+		
+		SettlementDate =  CASE WHEN ( TACT.TOE IN ( 'PSL', 'RSL' ) ) THEN TACT.ProcDate	
+							   WHEN ( TACT.TOE IN ( 'CSL', 'CPS' ) ) THEN TACT.SettleDate
+						  ELSE ISNULL(TACT.OldTermDate, ISNULL(TLN.LoanDate,TMP_CONF.ProcDate))
+						  END,
+		TSEC.CUSIP,
+		TSEC.SecurityDesc,
+		CASE WHEN ISNULL(TACT.RRLinkRefNbr, '') = '' THEN TSEC.MaturityDate
+			 ELSE TLN.RepoDueDate END AS MaturityDate,
+		IssueDate = NULL,	
+		TACT.TxnSeqNbr,
+
+		SwitchStatus =  CASE WHEN ISNULL(TACT.RRLinkRefNbr, '') = '' THEN CASE TACT.OverrideSwitchRule WHEN 'Y' THEN 'N/A' 
+																									   ELSE  CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+																												  THEN dbo.f_Get_SwitchRule( TACT.BusinessInd,
+																																			 TACT.ClearAgentNbr,
+																																			 TACT.TripartyRepoShellNbr,
+																																			 TACT.IsFICCMatched,
+																																			 TACT.OpsAction,
+																																			 TACT.EuroclearAcct,
+																																			 TACT.EuroclearAcct,
+																																			 TACT.TradeType,
+																																			 @OmniAccount, @IsAutoDeliverRepo, @IsAutoDeliverSecLend, @IsAutoDeliverFICC, @Identifier ) 
+																														
+																												  ELSE dbo.f_Get_SwitchRule( TACT.BusinessInd,
+																																			 TSECLOC.SubCategory,
+																																			 TACT.TripartyRepoShellNbr,
+																																			 TACT.IsFICCMatched,
+																																			 TACT.OpsAction,
+																																			 TACT.CitiAcct,
+																																			 TACT.CitiAcct,
+																																			 TACT.TradeType,
+																																			 @OmniAccount, @IsAutoDeliverRepo, @IsAutoDeliverSecLend, @IsAutoDeliverFICC, @Identifier ) 
+																											 END
+																		END
+							 ELSE CASE WHEN @IsAutoDeliverRevRepoForCiti = 1 
+							           THEN 'AUTO'									   
+									   ELSE 'MANUAL' 
+								  END 
+					   END,	    
+		SwiftStatus = CASE WHEN ISNULL(TACT.RRLinkRefNbr, '') = '' THEN ( CASE WHEN SWMSGST.SwiftMsgId IS NULL THEN ( CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER THEN ( CASE WHEN TACT.Toe IN (@TOE_OPEN_NEW_LOAN_OR_BORROW, @TOE_PENDING_RETURN_OF_LOAN, @TOE_CONFIRM_SETTLEMENT_DATE, @TOE_RETURN_LOAN_OR_BORROW, @TOE_OPEN_NEW_COLLATERAL_OR_BORROW) THEN 'Not Sent' 
+																																												ELSE 'N/A'
+																																										   END )
+																														   ELSE 'Not Sent'
+																													  END )
+																			   ELSE SWMSGST.SwiftStatus	
+																	      END ) 																	      
+						   ELSE CASE WHEN TRRSS.SwiftMsgId IS NULL THEN 'Not Sent' 
+									 ELSE TRRSS.SwiftStatus 
+								END	--'TACT.RRLinkRefNbr IS NOT NULL' condition will be for Rev Repo records
+					  END,
+		TACT.BGNREF,
+		CASE WHEN ISNULL(TACT.RRLinkRefNbr, '') = '' THEN SWMSGST.SwiftMsgId 
+			 ELSE TRRSS.SwiftMsgId
+		END AS SwiftMsgId,
+		TxnType = CASE WHEN ( TACT.TxnType = 'L' ) AND ( TACT.AllocFlag = '0' ) THEN 'B' 
+					   ELSE TACT.TxnType 
+					   END,
+		TACT.EqlEquiLendID,
+		TACT.Mnemonic, 
+		TACT.NetFaceAmtChange,
+		TACT.RRLinkRefNbr,
+		TACT.LoanStatus,
+		TACT.DEAG_REAG_Option, 
+		TACT.DEAG_REAG_PartyVal, 
+		TACT.DEAG_REAG_SafeAcct, 
+		TACT.SELL_BUYR_Option, 
+		TACT.SELL_BUYR_PartyVal, 
+		TACT.SELL_BUYR_SafeAcct, 
+		TACT.PSET_Option, 
+		TACT.PSET_PartyVal, 
+		G1Depo.CUSTODIAN_ACCT_NO AS FIAC_SafekeepingAcct,
+		EuroclearAccount = TACT.EuroclearAcct,
+		TACT.ClearAgentNbr,
+		CancelSwitchStatus =  CASE TACT.OverrideSwitchRule WHEN 'Y' THEN 'N/A' ELSE  CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+																												  THEN dbo.f_Get_SwitchRule( TACT.BusinessInd,
+																																			 TACT.ClearAgentNbr,
+																																			 TACT.TripartyRepoShellNbr,
+																																			 TACT.IsFICCMatched,
+																																			 TACT.OpsAction,
+																																			 TACT.EuroclearAcct,
+																																			 TACT.EuroclearAcct,
+																																			 TACT.TradeType,
+																																			 @OmniAccount,
+																																			 CASE WHEN dbo.f_GetOperationSheetCategory( IsReturn, Toe) = 'NEW' THEN @IsAutoDeliverRepoCancelNew ELSE @IsAutoDeliverRepoCancelReturn END,
+																																			 CASE WHEN dbo.f_GetOperationSheetCategory( IsReturn, Toe) = 'NEW' THEN @IsAutoDeliverSecLendCancelNew ELSE @IsAutoDeliverSecLendCancelReturn END,
+																																			 @IsAutoDeliverFICC, @Identifier ) 
+																												   ELSE 'N/A'
+																					END
+							  END,
+		MT530SwitchStatus =  CASE TACT.OverrideSwitchRule WHEN 'Y' THEN 'N/A' ELSE  CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+																												  THEN dbo.f_Get_SwitchRule( TACT.BusinessInd,
+																																			 TACT.ClearAgentNbr,
+																																			 TACT.TripartyRepoShellNbr,
+																																			 TACT.IsFICCMatched,
+																																			 TACT.OpsAction,
+																																			 '', --ALM 1747 : MT530s needs to be enabled regadless if a switch is required or not. To do that, we are setting the DELIVER seggregated account to '',
+																																			 TACT.EuroclearAcct,
+																																			 TACT.TradeType,
+																																			 @OmniAccount,
+																																			 CASE WHEN dbo.f_GetOperationSheetCategory( IsReturn, Toe) = 'NEW' THEN @IsAutoDeliverRepoMT530New ELSE @IsAutoDeliverRepoMT530Return END,
+																																			 CASE WHEN dbo.f_GetOperationSheetCategory( IsReturn, Toe) = 'NEW' THEN @IsAutoDeliverSecLendMT530New ELSE @IsAutoDeliverSecLendMT530Return END,
+																																			 @IsAutoDeliverFICC, @Identifier ) 
+																												   ELSE 'N/A'
+																					END
+							  END,
+		CancelSwitchSwiftStatus = CASE WHEN CANCSWMSGST.SwiftMsgId IS NULL THEN ( CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER THEN ( CASE WHEN TACT.Toe IN (@TOE_CANCELLED_LOAN_OR_BORROW, @TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) THEN 'Not Sent' 
+																																			ELSE 'N/A'
+																																	   END )
+																					   ELSE 'Not Sent'
+																				  END )
+									   ELSE CANCSWMSGST.CancelSwitchSwiftStatus 
+								  END,
+		MT530SwiftStatus = CASE WHEN MT530SWMSGST.SwiftMsgId IS NULL THEN ( CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER THEN ( CASE WHEN TACT.Toe IN (@TOE_OPEN_NEW_LOAN_OR_BORROW, @TOE_CONFIRM_SETTLEMENT_DATE, @TOE_RETURN_LOAN_OR_BORROW, @TOE_OPEN_NEW_COLLATERAL_OR_BORROW) AND TACT.BatchRunDate = (CASE WHEN ( TACT.TOE = @TOE_RETURN_LOAN_OR_BORROW ) THEN TACT.ProcDate									
+																																																																												  ELSE ISNULL(TACT.OldTermDate, ISNULL(TLN.LoanDate,TMP_CONF.ProcDate))
+																																																																											 END) 
+																																      THEN 'Not Sent' 
+																																	  ELSE 'N/A'
+																																 END )
+																				 ELSE 'Not Sent'
+																			END )
+								ELSE MT530SWMSGST.MT530SwiftStatus 
+						   END,			
+		TACT.TxnSuffix,
+		EuroclearStatus = CASE WHEN TACT.Toe IN (@TOE_CANCELLED_LOAN_OR_BORROW, @TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) THEN 3 
+							   ELSE TOPSHDR.EuroclearStatus
+						  END
+	INTO #TMP_ACTIVITY_COLL	
+	FROM 
+		( SELECT TMP_ACT.*,  
+				 OpsAction = CASE WHEN ( IsOutgoingColl = 0 ) AND ( FaceAmtChange > 0  ) THEN 'RECEIVE'
+								  WHEN ( IsOutgoingColl = 0 ) AND ( FaceAmtChange <= 0 ) THEN 'DELIVER'
+								  WHEN ( IsOutgoingColl = 1 ) AND ( FaceAmtChange > 0  ) THEN 'DELIVER'
+								  WHEN ( IsOutgoingColl = 1 ) AND ( FaceAmtChange <= 0 ) THEN 'RECEIVE'
+							END, 					  
+				 CitiAcct = CASE WHEN ( TMP_ACT.TxnType = 'B' ) THEN TACC.CitiAcctNbrCollReceive                               --COLLATERAL / NEW
+								 WHEN ( TMP_ACT.TxnType = 'L' ) AND ( TMP_ACT.AllocFlag = '0' ) THEN TACC.CitiAcctNbrCollDeliver  --COLLATERAL / PULL
+						   ELSE ''  
+						   END,
+				 TradeType = GLOBALONE.dbo.f_GetTradeType( ISNULL(TBRK.LoanType, 'C'), 
+														   TMP_ACT.TripartyGrpID, TBRK.IsTripartyRepo, TMP_ACT.IsFICCMatched, TBRK.IsOwnRepo, TMP_ACT.IsLoanedSecuritiesService, 0, TMP_ACT.RRLinkRefNbr ), 
+				 TBRK.BusinessInd, 
+				 TBRK.BrkName,
+				 TBRK.BrkID, 
+				 TACC.AcctGrpID,				 
+				 AccountCode = TACC.AcctCode,
+				 EuroclearAcct = CASE WHEN ( TMP_ACT.TxnType = 'B' ) --COLLATERAL / NEW
+									  THEN TACC.EuroclearAcctNbrCollReceive                               
+									  WHEN ( TMP_ACT.TxnType = 'L' ) AND ( TMP_ACT.AllocFlag = '0' ) --COLLATERAL / PULL
+									  THEN TACC.EuroclearAcctNbrCollDeliver  
+						              ELSE ''  
+						        END				 
+		  FROM #TMP_ACTIVITY AS TMP_ACT 
+
+		  INNER JOIN #TMP_BROKER AS TBRK 
+			  ON ( TMP_ACT.BrkNbr = TBRK.BrkNbr ) 
+
+		 INNER JOIN #TMP_ACCOUNT AS TACC
+			ON ( TMP_ACT.AcctNbr = TACC.AcctNbr ) 
+
+		  LEFT JOIN REFERENCE.dbo.Security TSEC
+			  ON ( REFERENCE.dbo.f_GetSecID(TMP_ACT.SecCode)  = TSEC.SecID )
+				  		
+		 LEFT OUTER JOIN MTMBroker AS TMTMBRK
+			 ON
+				( TMTMBRK.BrkNbr = TMP_ACT.BrkNbr ) AND		
+				( ISNULL(TMTMBRK.IsDeleted, 0) = 0 ) AND					
+				( TMP_ACT.ProcDate BETWEEN TMTMBRK.EffectiveDateBegin AND TMTMBRK.EffectiveDateEnd )
+
+		 ) AS TACT 
+
+		INNER JOIN #TMP_BROKER_GROUP AS TBRKGRP
+			ON ( TACT.BrkGrpID = TBRKGRP.BrkGrpID ) 
+					
+		LEFT JOIN #TMP_ACCOUNT_GROUP AS TACCGRP 
+			ON ( TACT.AcctGrpID  = TACCGRP.AcctGrpID ) 
+		LEFT JOIN #TMP_SECURITY AS TSEC 
+			ON ( TSEC.SecCode = TACT.SecCode )	
+		LEFT JOIN REFERENCE.DBO.ClrAgentSecLocation AS TSECLOC
+			ON ( TACT.ClearAgentNbr = TSECLOC.ClrAgentCode  ) 
+		LEFT JOIN  MOBETTER.dbo.TriPartyBankGroup AS TPGRP			
+			ON ( ISNULL(TACT.TripartyGrpID,0) = TPGRP.TripartyGrpID ) AND 
+			   ( TACT.BatchRunDate BETWEEN TPGRP.EffectiveDateBegin AND TPGRP.EffectiveDateEnd )			 	
+		LEFT JOIN #TMP_AcctLocation AS TACCTLOC
+			ON ( TACT.AcctNbr = TACCTLOC.AcctNbr)		
+		LEFT JOIN #TMP_TRIPARTY_REPO_BANK AS TMP_TP_REPO_BANK
+			ON ( TACT.BatchRunDate BETWEEN TMP_TP_REPO_BANK.EffectiveDateBegin AND TMP_TP_REPO_BANK.EffectiveDateEnd ) AND 
+			   ( ISNULL(TMP_TP_REPO_BANK.IsDeleted, 0) = 0 ) AND 			
+			   ( TACT.ClearAgentNbr =  TMP_TP_REPO_BANK.ClearAgentNbr ) AND 
+			   ( TACT.SMODE=  TMP_TP_REPO_BANK.SMODE )
+		LEFT JOIN #TMP_PL_REBATE PLRB
+			ON ( PLRB.AsOfDate = TACT.BatchRunDate AND PLRB.TxnRefNbr = TACT.TxnRefNbr AND 
+				 PLRB.AcctNbr = TACT.AcctNbr AND PLRB.RebPremAmtAcc <> TACT.RebPremAmtAcc AND 
+				 ISNULL(TACT.IsFICCMatched,0) = 1 )  
+			
+		LEFT JOIN #TMP_LOAN AS TLN
+			ON ( TLN.AsOfDate  = CASE WHEN ( TACT.TOE <> 'RSL' ) THEN TACT.BatchRunDate 
+									  ELSE dbo.f_GetPrevBizDay(TACT.BatchRunDate) 
+									  END )			AND
+			   ( TLN.TxnrefNbr = TACT.TxnRefNbr )   AND
+			   ( TLN.AcctNbr = TACT.AcctNbr )
+		LEFT JOIN GLOBALONE.dbo.Depot AS G1Depo
+			ON ( TLN.ClearAgentNbr =  ISNULL(LTRIM(RTRIM(GLOBALONE.dbo.f_RemoveHeaderZero(G1Depo.CM_ACCT_NO))), '') )
+		LEFT JOIN #TMP_CONFIRMS AS TMP_CONF
+			ON ( TACT.TxnRefNbr = TMP_CONF.TxnRefNbr ) AND 
+			   ( TACT.AcctNbr = TMP_CONF.AcctNbr )	   
+			   
+		LEFT JOIN LAVA.dbo.SettlementStatus AS TOPSHDR
+			ON ( TOPSHDR.AsOfDate = @BatchRunDate ) AND
+			   ( TOPSHDR.SecCode = TACT.SecCode )   AND
+			   ( TOPSHDR.SettlementDate =  CASE WHEN TACT.TOE IN ( 'PSL','RSL' ) THEN TACT.ProcDate 
+											    WHEN TACT.TOE IN ( 'CSL','CPS' ) THEN TACT.SettleDate
+												ELSE ISNULL(TACT.OldTermDate, ISNULL(TLN.LoanDate, TMP_CONF.ProcDate))
+												END ) AND			  			  			
+			   (
+					(
+						ISNULL(TACT.IsFICCMatched, 0) = 1 
+						AND TOPSHDR.ClientFICCID = TACT.ClientFICCID					
+						AND ISNULL(TOPSHDR.TransactionID,'') = ''
+						AND (ISNULL(TOPSHDR.CitiAccount,'') = TACT.CitiAcct) 
+
+					)					
+					OR
+					(
+						TACT.IsTripartyRepo = 1 
+						AND TOPSHDR.TripartyRepoBankName = TACT.TripartyRepoBankName
+						AND  ( ISNULL(TOPSHDR.CitiAccount,'') = TACT.CitiAcct) 
+					)
+					OR
+					(
+						@Identifier = @CITI_IDENTIFIER
+						AND ISNULL(TACT.IsFICCMatched, 0) = 0 
+						AND TACT.IsTripartyRepo = 0
+						AND TOPSHDR.BGNREF = TACT.BGNREF 
+						AND TOPSHDR.AcctNbr = TACT.AcctNbr
+						AND  ( ( ISNULL(TOPSHDR.CitiAccount,'') = TACT.CitiAcct ) 
+							   OR ( TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT) AND (ISNULL(TOPSHDR.EuroclearAccount,'') = TACT.EuroclearAcct) )
+							 )
+					)
+					OR
+					(
+						( @Identifier = @CITI_IDENTIFIER )
+						AND ( TACT.TradeType = @TRADE_TYPE_SECLEND )
+						AND ( TOPSHDR.BGNREF = TACT.BGNREF  )
+						AND ( TOPSHDR.AcctGrpID = TACT.AcctGrpID )
+						AND  ( ( ISNULL(TOPSHDR.CitiAccount,'') = TACT.CitiAcct ) 
+							   OR ( TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT) AND (ISNULL(TOPSHDR.EuroclearAccount,'') = TACT.EuroclearAcct) )
+							 )
+					)					
+					OR
+					(
+						@Identifier = @EUROCLEAR_IDENTIFIER
+						AND ISNULL(TACT.IsFICCMatched, 0) = 0 
+						AND TACT.IsTripartyRepo = 0
+						AND TOPSHDR.BGNREF = TACT.BGNREF 
+						AND TOPSHDR.AcctNbr = TACT.AcctNbr
+						AND ISNULL(TOPSHDR.AcctGrpID, 0) = CASE WHEN TACT.TradeType = @TRADE_TYPE_SECLEND THEN ISNULL(TACT.AcctGrpID, 0)
+																 ELSE ISNULL(TOPSHDR.AcctGrpID, 0)
+															END
+						AND  ( ISNULL(TOPSHDR.EuroclearAccount,'') = TACT.EuroclearAcct) 
+					)					
+				)
+
+		LEFT JOIN #TMP_FICC_OBLIGATIONS_SETTLED AS TMP_FICC_OBL_HDR
+			ON ( TMP_FICC_OBL_HDR.AsOfDate = @BatchRunDate ) AND
+			   ( TMP_FICC_OBL_HDR.SecCode = TACT.SecCode )   AND
+			   ( TMP_FICC_OBL_HDR.SettlementDate =  CASE WHEN TACT.TOE IN ( 'PSL','RSL' ) THEN TACT.ProcDate 
+												ELSE ISNULL(TACT.OldTermDate, ISNULL(TLN.LoanDate, TMP_CONF.ProcDate))
+												END ) AND			  			  			
+			   
+			   ( ISNULL(TACT.IsFICCMatched, 0) = 1 ) AND
+			   ( TMP_FICC_OBL_HDR.ClientFICCID = TACT.ClientFICCID )					
+
+		LEFT JOIN #TMP_SWIFT_STATUS SWMSGST
+			ON ( TOPSHDR.HeaderID = SWMSGST.SettlementStatusHeaderID ) AND
+			   ( TACT.AcctNbr = CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER THEN SWMSGST.AcctNbr 
+								     ELSE TACT.AcctNbr 
+									 END ) 
+		LEFT JOIN #TMP_REV_REPO_SWIFT_STATUS TRRSS
+			ON ( TOPSHDR.HeaderID = TRRSS.SettlementStatusHeaderID
+					AND TACT.RRLinkRefNbr IS NOT NULL) -- TODO CheCK WHETHER LOANS WHICH ARE MT543/MT541 for same BGNRef as MT542 amd MT540 are coming up 
+		LEFT JOIN #TMP_CANCEL_SWITCH_SWIFT_STATUS CANCSWMSGST 
+			ON ( TOPSHDR.HeaderID = CANCSWMSGST.SettlementStatusHeaderID  )
+		LEFT JOIN #TMP_MT530_SWIFT_STATUS MT530SWMSGST 
+			ON ( TOPSHDR.HeaderID = MT530SWMSGST.SettlementStatusHeaderID  )
+	WHERE 
+		( ( TACT.IsCollateral = 1 ) OR ( TACT.IsOutgoingColl = 1 ) ) AND
+		( TACT.SecCode NOT LIKE '1234567%' )
+
+
+
+	INSERT INTO #TMP_ACTIVITY_RESULT
+	( 
+		  TxnRefNbr, AcctNbr, SecCode, FaceAmtChange, BrkGrpCode, BrkGrpName,  BrkNbr,  BucketSecType, OpsAction,  AcctCode, TradeType, LoanType, CouponRate, SecDueDate, SecurityCode, 
+		  FaceAmount, Price,  NetAmount, Category ,  TOE,  TripartyGrpID, TriPartyGrpDesc, IsTermRepo, AcctGrpID, AcctGrpName, Notes, TripartyRepoBankName, TripartyRepoShellNbr, 
+		  IsCloseout,  IsFICCMatched, ClientFICCID, FICCBroker, BatchRunDate, RebPremAmtAcc, AccruedRebate,  Principal, FICCSystemPrice, FICCSystemValue, ContractPrincipal,
+		  BroadridgeRef, CollCCYCode, IsFreeColl, BrkName, BrkCrGrpId, BrkGrpID, BrkID, DVPFOP, TradePrice, G1NetExchange, FICCNetExchange, Transmit, CitiAccount,
+		  TripartyRepo, ManualSettle, FedStatus, SettlementAmount, TradeDate, SettlementDate, MaturityDate, IssueDate, InterestPayable, CUSIP, SecurityDesc, TxnSeqNbr,
+		  SwitchStatus, SwiftStatus, BGNREF, SwiftMsgId, TxnType, EqlEquiLendID, Mnemonic, NetFaceAmtChange, RRLinkRefNbr, LoanStatus,
+		  DEAG_REAG_Option, DEAG_REAG_PartyVal, DEAG_REAG_SafeAcct, SELL_BUYR_Option, SELL_BUYR_PartyVal, SELL_BUYR_SafeAcct, PSET_Option, PSET_PartyVal, FIAC_SafekeepingAcct, 
+		  EuroclearAccount, ClearAgentNbr, CancelSwitchStatus, MT530SwitchStatus, CancelSwitchSwiftStatus, MT530SwiftStatus, TxnSuffix, EuroclearStatus
+	) 
+	SELECT 
+		  TxnRefNbr, AcctNbr, SecCode, FaceAmtChange, BrkGrpCode, BrkGrpName,  BrkNbr,  BucketSecType, OpsAction,  AcctCode, TradeType, LoanType, CouponRate, SecDueDate, SecurityCode, 
+		  FaceAmount, Price,  NetAmount, Category ,  TOE,  TripartyGrpID, TriPartyGrpDesc, IsTermRepo, AcctGrpID, AcctGrpName, Notes, TripartyRepoBankName, TripartyRepoShellNbr, 
+		  IsCloseout,  IsFICCMatched, ClientFICCID, FICCBroker, BatchRunDate, RebPremAmtAcc, AccruedRebate,  Principal, FICCSystemPrice, FICCSystemValue, ContractPrincipal,
+		  BroadridgeRef, CollCCYCode, IsFreeColl, BrkName, BrkCrGrpId, BrkGrpID, BrkID, DVPFOP, TradePrice, G1NetExchange, FICCNetExchange, Transmit, CitiAccount,
+		  TripartyRepo, ManualSettle, FedStatus, SettlementAmount, TradeDate, SettlementDate, MaturityDate, IssueDate, InterestPayable, CUSIP, SecurityDesc, TxnSeqNbr, 
+		  SwitchStatus, SwiftStatus,BGNREF,SwiftMsgId,TxnType, EqlEquiLendID, Mnemonic, NetFaceAmtChange, RRLinkRefNbr, LoanStatus,
+		  DEAG_REAG_Option, DEAG_REAG_PartyVal, DEAG_REAG_SafeAcct, SELL_BUYR_Option, SELL_BUYR_PartyVal, SELL_BUYR_SafeAcct, PSET_Option, PSET_PartyVal, FIAC_SafekeepingAcct, 
+		  EuroclearAccount, ClearAgentNbr, CancelSwitchStatus, MT530SwitchStatus, CancelSwitchSwiftStatus, MT530SwiftStatus, TxnSuffix, EuroclearStatus
+	FROM 
+		#TMP_ACTIVITY_COLL
+
+
+	--Sec Lending loans with multiple Account allocation
+	SELECT 
+		TxnRefNbr, OpsAction, AllocCount = COUNT(DISTINCT AcctNbr)  
+	INTO 
+		#TMP_LOAN_ACCT_ALLOC_COUNT
+	FROM 
+		#TMP_ACTIVITY_RESULT
+	GROUP BY 
+		TxnRefNbr, OpsAction 
+	
+	--Result
+	IF @IsMarkedAsSettled = 1
+	BEGIN
+		INSERT INTO #TMP_OPERATION_SHEET
+		(							
+			AcctNbr, --			
+			AcctGrpID, --			
+			SecCode,--			
+			SettlementDate,-- 			
+			Notes,--			
+			BGNREF, --			
+			ClientFICCID,--
+			TripartyRepoBankName,	--				
+			EuroclearAccount,--			
+			G1Status,--
+			EuroclearStatus--
 		)
-		SELECT 
-			[AsOfDate]=@AsOfDate,
-			[BGNREF],[AcctNbr],[AcctGrpID],[ClientFICCID],[TripartyRepoBankName],[SecCode],[SettlementDate],[CitiAccount],[FEDStatus],
-			[Notes],[TransactionID]=NULL,DateMarkedAsFailed=NULL,[ModifiedBy]=@ModifiedBy,[ModifiedDate]=@ModifiedDate, [EuroclearAccount], [EuroclearSwitchStatus]=NULL, [EuroclearStatus]=1
+		SELECT											
+			CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER THEN TACT.AcctNbr 
+				 ELSE (CASE WHEN ( TMP_ACCT_ALLOC.AllocCount = 1 ) OR ( TACT.TradeType IN ( @TRADE_TYPE_BILATERAL_REPO, @TRADE_TYPE_TRIPARTY_REPO ) ) THEN TACT.AcctNbr 
+							ELSE NULL 
+							END)
+				 END AS AcctNbr,--					
+			TACT.AcctGrpID,--			
+			TACT.SecCode,--			 
+			TACT.SettlementDate,-- 					
+			TACT.Notes,--			
+			TACT.BGNREF,--			
+			TACT.ClientFICCID,--
+			TACT.TripartyRepoBankName,	--						
+			CASE WHEN ( @Identifier = @EUROCLEAR_IDENTIFIER OR TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT) ) THEN ISNULL(TACT.EuroclearAccount,'') ELSE ISNULL(NULL,'') END AS EuroclearAccount,--			
+			G1Status = CASE WHEN ( TACT.Toe IN (@TOE_CANCELLED_LOAN_OR_BORROW,@TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) ) THEN 'Cancelled'
+							WHEN ( TACT.Toe IN (@TOE_OPEN_NEW_LOAN_OR_BORROW, @TOE_PENDING_RETURN_OF_LOAN, @TOE_OPEN_NEW_COLLATERAL_OR_BORROW) ) THEN 'Pending' 
+							WHEN ( TACT.Toe IN (@TOE_CONFIRM_SETTLEMENT_DATE, @TOE_RETURN_LOAN_OR_BORROW) ) THEN 'Settled' 
+							ELSE ''
+					   END,		--		   
+			EuroclearStatus = CASE WHEN TACT.EuroclearStatus = 0 THEN 'Open'
+								   WHEN TACT.EuroclearStatus = 1 THEN 'Settled'
+								   WHEN TACT.EuroclearStatus = 2 THEN 'Failed'
+								   WHEN TACT.EuroclearStatus = 3 THEN 'Cancelled' 
+								   WHEN TACT.Toe IN (@TOE_CANCELLED_LOAN_OR_BORROW,@TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) THEN 'Cancelled'							   
+								   WHEN TACT.Toe IN (@TOE_CONFIRM_SETTLEMENT_DATE, @TOE_RETURN_LOAN_OR_BORROW) THEN 'Settled' 
+								   ELSE 'Open'									   
+							  END--
 		FROM 
-			#TMP_OPERATION_SHEET 
-		WHERE G1Status = 'Settled'
+			#TMP_ACTIVITY_RESULT AS TACT
+			INNER JOIN #TMP_LOAN_ACCT_ALLOC_COUNT AS TMP_ACCT_ALLOC
+				ON ( TACT.TxnRefNbr = TMP_ACCT_ALLOC.TxnRefNbr ) AND 
+				   ( TACT.OpsAction = TMP_ACCT_ALLOC.OpsAction )  
+		
+	END
+	ELSE
+	BEGIN
+		INSERT INTO #TMP_OPERATION_SHEET
+		(				
+			BucketSecurityType,
+			BrkName,
+			BrkNbr,
+			BrkGrpCode,
+			BrkCrGrpId,
+			BrkGrpID,
+			BrkID,
+			TxnRefNbr,
+			BrkGrpName,
+			DeliverReceive,
+			DVPFOP,
+			AcctNbr,
+			AcctCode,
+			AcctGrpID,
+			AcctGrpName,
+			TradeType,
+			CollType,
+			CUSIP,
+			SecurityDesc,
+			SecCode,
+			FaceAmount,
+			TradePrice,
+			G1NetExchange,
+			FICCNetExchange,
+			Category,
+			Transmit,
+			CitiAccount,
+			TripartyRepo,
+			IsFICCMatched,
+			ManualSettle,
+			FedStatus,
+			SettlementAmount, 
+			TradeDate, 
+			SettlementDate, 
+			MaturityDate, 
+			IssueDate,
+			Notes,
+			TxnSeqNbr,
+			SwiftStatus,
+			SwitchStatus,
+			BGNREF,
+			SwiftMsgID,
+			TxnType,
+			ClientFICCID,
+			TripartyRepoBankName,		
+			IsEquilendLoan, 
+			Mnemonic, 
+			SwitchAmount,
+			RRLinkRefNbr,
+			TOE,
+			LoanType,
+			LoanStatus,
+			DEAG_REAG_Option, 
+			DEAG_REAG_PartyVal, 
+			DEAG_REAG_SafeAcct, 
+			SELL_BUYR_Option, 
+			SELL_BUYR_PartyVal, 
+			SELL_BUYR_SafeAcct, 
+			PSET_Option, 
+			PSET_PartyVal,
+			FIAC_SafekeepingAcct,
+			ProductId,
+			PrincipalShortName,  
+			ProductName,  
+			ProductLine,  
+			ProductAcctGrpId,
+			PrincipalRiskID,
+			PrincipalRisk,
+			CollCCYCode,
+			EuroclearAccount,
+			ClearAgentNbr,
+			CancelSwitchSwiftStatus,
+			MT530SwiftStatus,		
+			CancelSwitchStatus,
+			MT530SwitchStatus,
+			SwiftReferenceNumber,
+			SwiftReferenceNumberMT530,
+			PrevSwiftReferenceNumberMT530,
+			G1Status,
+			EuroclearStatus
+		)
+		SELECT					
+			BucketSecurityType = TACT.BucketSecType,
+			TACT.BrkName,
+			TACT.BrkNbr,
+			TACT.BrkGrpCode,
+			TACT.BrkCrGrpId,
+			TACT.BrkGrpID,
+			TACT.BrkID,
+			TACT.TxnRefNbr,
+			TACT.BrkGrpName,
+			DeliverReceive = TACT.OpsAction,
+			TACT.DVPFOP,
+			
+			CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER THEN TACT.AcctNbr 
+				 ELSE (CASE WHEN ( TMP_ACCT_ALLOC.AllocCount = 1 ) OR ( TACT.TradeType IN ( @TRADE_TYPE_BILATERAL_REPO, @TRADE_TYPE_TRIPARTY_REPO ) ) THEN TACT.AcctNbr 
+							ELSE NULL 
+							END)
+				 END,
+			
+			CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER THEN TACT.AcctCode
+				 ELSE (CASE WHEN ( TMP_ACCT_ALLOC.AllocCount = 1 ) OR ( TACT.TradeType IN ( @TRADE_TYPE_BILATERAL_REPO, @TRADE_TYPE_TRIPARTY_REPO ) ) THEN TACT.AcctCode 
+							ELSE NULL 
+							END) 
+				 END,
+
+			TACT.AcctGrpID,
+			TACT.AcctGrpName,
+			TACT.TradeType,
+			CollType = CASE  WHEN TACT.LoanType = 'C' THEN 'Cash'
+							 WHEN TACT.LoanType = 'T' THEN 'Triparty'
+							 WHEN TACT.LoanType IN ( 'P','S' ) THEN 'vs Collateral'
+						END,
+			TACT.CUSIP,
+			TACT.SecurityDesc,
+			TACT.SecCode,
+			SUM(TACT.FaceAmount),
+			TACT.TradePrice,
+			G1NetExchange  = SUM(CASE WHEN ( TACT.DVPFOP = 'Free' ) THEN 0 
+									  WHEN ( TACT.TradeType = 'FICC' ) THEN 0	
+								      ELSE TACT.G1NetExchange 
+									  END),
+			FICCNetExchange = SUM(CASE WHEN ( DVPFOP = 'Free' ) THEN 0 
+									   WHEN ( TACT.TradeType = 'FICC' ) THEN 0
+									   ELSE FICCNetExchange
+									   END),
+			TACT.Category,
+			TACT.Transmit,
+			CASE WHEN @Identifier = @CITI_IDENTIFIER THEN ISNULL(TACT.CitiAccount,'') ELSE ISNULL(NULL,'') END, --TODO: check what is the value coming for CitiAccount For Rev Repo Loans after Loan Booking is complete
+			TACT.TripartyRepo,
+			IsFICCMatched=  CASE WHEN ( ISNULL(TACT.IsFICCMatched,0) = 0 ) THEN 'N' 
+								 ELSE 'Y' 
+								 END,
+			TACT.ManualSettle,		
+			FedStatus = CASE WHEN TACT.FedStatus = 1 THEN 'Settled'
+							 WHEN TACT.FedStatus = 2 THEN 'Failed'
+							 WHEN TACT.FedStatus = 3 THEN 'Cancelled' 
+							 ELSE CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER AND TACT.TOE IN (@TOE_CONFIRM_SETTLEMENT_DATE, @TOE_RETURN_LOAN_OR_BORROW) THEN 'Settled'
+									   ELSE 'Open'
+								  END
+						END,
+			SUM(TACT.SettlementAmount), 
+			TACT.TradeDate, 
+			TACT.SettlementDate, 
+			TACT.MaturityDate, 
+			TACT.IssueDate,		
+			TACT.Notes,
+			TACT.TxnSeqNbr,
+			SwiftStatus = CASE WHEN TACT.SwitchStatus = 'N/A' THEN 'N/A' 
+							   ELSE TACT.SwiftStatus END,
+			TACT.SwitchStatus,
+			TACT.BGNREF,
+			TACT.SwiftMsgId,
+			TACT.TxnType,
+			TACT.ClientFICCID,
+			TACT.TripartyRepoBankName,		
+			IsEquilendLoan = CASE WHEN ISNULL(TACT.EqlEquiLendID,0) = 0 THEN 0 
+								  ELSE 1 END,
+			TACT.Mnemonic, 
+			SwitchAmount = CASE WHEN ( TACT.SwitchStatus = 'N/A' ) THEN 0 
+								ELSE ABS(SUM(NetFaceAmtChange)) 
+								END,
+			TACT.RRLinkRefNbr,
+			TACT.TOE,
+			TACT.LoanType,
+			TACT.LoanStatus,
+			TACT.DEAG_REAG_Option, 
+			TACT.DEAG_REAG_PartyVal, 
+			TACT.DEAG_REAG_SafeAcct, 
+			TACT.SELL_BUYR_Option, 
+			TACT.SELL_BUYR_PartyVal, 
+			TACT.SELL_BUYR_SafeAcct, 
+			TACT.PSET_Option, 
+			TACT.PSET_PartyVal,
+			TACT.FIAC_SafekeepingAcct,
+			TACT.ProductId,
+			TACT.PrincipalShortName,  
+			TACT.ProductName,  
+			TACT.ProductLine,  
+			TACT.ProductAcctGrpId,
+			TACT.PrincipalRiskID,
+			TACT.PrincipalRisk,
+			TACT.CollCCYCode,		
+			CASE WHEN ( @Identifier = @EUROCLEAR_IDENTIFIER OR TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT) ) THEN ISNULL(TACT.EuroclearAccount,'') ELSE ISNULL(NULL,'') END AS EuroclearAccount,
+			TACT.ClearAgentNbr,
+			CancelSwitchSwiftStatus = CASE WHEN TACT.CancelSwitchStatus = 'N/A' THEN 'N/A' 
+										   ELSE TACT.CancelSwitchSwiftStatus END,
+			MT530SwiftStatus = CASE WHEN TACT.MT530SwitchStatus = 'N/A' THEN 'N/A' 
+								    ELSE TACT.MT530SwiftStatus END,
+			TACT.CancelSwitchStatus,
+			TACT.MT530SwitchStatus,
+			SwiftReferenceNumber = CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+										THEN @RefPrefixAcctSwitchEuroclear
+										ELSE @RefPrefixAcctSwitchCiti
+								   END + (CASE WHEN TACT.TOE IN (@TOE_PENDING_RETURN_OF_LOAN, @TOE_RETURN_LOAN_OR_BORROW, @TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) 
+											   THEN SUBSTRING(TACT.BGNREF, 1, CHARINDEX(':', TACT.BGNREF) - 1) + MIN(TACT.TxnSuffix) + 
+													RIGHT((CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+																THEN @ReturnIndicatorSuffixEuroclear
+																ELSE @ReturnIndicatorSuffixCiti
+														   END) + SUBSTRING(TACT.BGNREF, CHARINDEX(':', TACT.BGNREF) + 1, LEN(TACT.BGNREF)), 2)	
+											   ELSE TACT.BGNREF + MIN(TACT.TxnSuffix) + CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+																							 THEN @FirstLoanSuffixEuroclear
+																							 ELSE @FirstLoanSuffixCiti
+																					    END
+										 END),
+			SwiftReferenceNumberMT530 = CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+											 THEN @RefPrefixAcctSwitchEuroclear
+											 ELSE @RefPrefixAcctSwitchCiti
+										END + (CASE WHEN TACT.TOE IN (@TOE_PENDING_RETURN_OF_LOAN, @TOE_RETURN_LOAN_OR_BORROW, @TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) 
+													THEN SUBSTRING(TACT.BGNREF, 1, CHARINDEX(':', TACT.BGNREF) - 1) + MIN(TACT.TxnSuffix) + 
+														 RIGHT((CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+														 			 THEN @ReturnIndicatorSuffixEuroclear
+														 			 ELSE @ReturnIndicatorSuffixCiti
+														 	    END) + SUBSTRING(TACT.BGNREF, CHARINDEX(':', TACT.BGNREF) + 1, LEN(TACT.BGNREF)), 2)	
+													ELSE TACT.BGNREF + @PrevSuffixReleaseHoldG1Euroclear + CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+																													   THEN @FirstLoanSuffixEuroclear
+																													   ELSE @FirstLoanSuffixCiti
+																												  END
+											   END) + @MsgFunctionReleaseOnHoldEuroclear, 
+			PrevSwiftReferenceNumberMT530 = CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+												 THEN CASE WHEN TACT.Category = @CategoryNEW THEN @PrevPrefixReleaseHoldG1Euroclear ELSE @RefPrefixAcctSwitchEuroclear END
+												 ELSE @RefPrefixAcctSwitchCiti
+											END + (CASE WHEN TACT.TOE IN (@TOE_PENDING_RETURN_OF_LOAN, @TOE_RETURN_LOAN_OR_BORROW, @TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) 
+														THEN SUBSTRING(TACT.BGNREF, 1, CHARINDEX(':', TACT.BGNREF) - 1) + MIN(TACT.TxnSuffix) + 
+															 RIGHT((CASE WHEN TACT.ClearAgentNbr IN (SELECT ClearAgentNbr FROM #TMP_EURO_CLEARING_AGENT)
+															 			 THEN @ReturnIndicatorSuffixEuroclear
+															 			 ELSE @ReturnIndicatorSuffixCiti
+															 	    END) + SUBSTRING(TACT.BGNREF, CHARINDEX(':', TACT.BGNREF) + 1, LEN(TACT.BGNREF)), 2) + @MsgFunctionSwitchEuroclear + @SwitchSEMESuffixEuroclear
+														ELSE TACT.BGNREF + @PrevSuffixReleaseHoldG1Euroclear
+												   END),
+			G1Status = CASE WHEN ( TACT.Toe IN (@TOE_CANCELLED_LOAN_OR_BORROW,@TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) ) THEN 'Cancelled'
+							WHEN ( TACT.Toe IN (@TOE_OPEN_NEW_LOAN_OR_BORROW, @TOE_PENDING_RETURN_OF_LOAN, @TOE_OPEN_NEW_COLLATERAL_OR_BORROW) ) THEN 'Pending' 
+							WHEN ( TACT.Toe IN (@TOE_CONFIRM_SETTLEMENT_DATE, @TOE_RETURN_LOAN_OR_BORROW) ) THEN 'Settled' 
+							ELSE ''
+					   END,				   
+			EuroclearStatus = CASE WHEN TACT.EuroclearStatus = 0 THEN 'Open'
+								   WHEN TACT.EuroclearStatus = 1 THEN 'Settled'
+								   WHEN TACT.EuroclearStatus = 2 THEN 'Failed'
+								   WHEN TACT.EuroclearStatus = 3 THEN 'Cancelled' 
+								   WHEN TACT.Toe IN (@TOE_CANCELLED_LOAN_OR_BORROW,@TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) THEN 'Cancelled'							   
+								   WHEN TACT.Toe IN (@TOE_CONFIRM_SETTLEMENT_DATE, @TOE_RETURN_LOAN_OR_BORROW) THEN 'Settled' 
+								   ELSE 'Open'									   
+							  END
+		FROM 
+			#TMP_ACTIVITY_RESULT AS TACT
+			INNER JOIN #TMP_LOAN_ACCT_ALLOC_COUNT AS TMP_ACCT_ALLOC
+				ON ( TACT.TxnRefNbr = TMP_ACCT_ALLOC.TxnRefNbr ) AND 
+				   ( TACT.OpsAction = TMP_ACCT_ALLOC.OpsAction )  
+		GROUP BY
+			TACT.BucketSecType,
+			TACT.BrkName,
+			TACT.BrkNbr,
+			TACT.BrkGrpCode,
+			TACT.BrkCrGrpId,
+			TACT.BrkGrpID,
+			TACT.BrkID,
+			TACT.TxnRefNbr,
+			TACT.BrkGrpName,
+			TACT.OpsAction,
+			TACT.DVPFOP,		
+
+			CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER THEN TACT.AcctNbr 
+				 ELSE (CASE WHEN ( TMP_ACCT_ALLOC.AllocCount = 1 ) OR ( TACT.TradeType IN ( @TRADE_TYPE_BILATERAL_REPO, @TRADE_TYPE_TRIPARTY_REPO ) ) THEN TACT.AcctNbr 
+							ELSE NULL 
+							END)
+				 END,
+			
+			CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER THEN TACT.AcctCode
+				 ELSE (CASE WHEN ( TMP_ACCT_ALLOC.AllocCount = 1 ) OR ( TACT.TradeType IN ( @TRADE_TYPE_BILATERAL_REPO, @TRADE_TYPE_TRIPARTY_REPO ) ) THEN TACT.AcctCode 
+							ELSE NULL 
+							END) 
+				 END,
+
+			TACT.AcctGrpID,
+			TACT.AcctGrpName,
+			TACT.TradeType,
+			CASE WHEN ( TACT.LoanType = 'C' ) THEN 'Cash'
+				 WHEN ( TACT.LoanType = 'T' ) THEN 'Triparty'
+				 WHEN ( TACT.LoanType IN ( 'P','S' ) ) THEN 'vs Collateral'
+			END,
+			TACT.CUSIP,
+			TACT.SecurityDesc,
+			TACT.SecCode,
+			TACT.TradePrice,
+			TACT.Category,
+			TACT.Transmit,
+			CASE WHEN @Identifier = @CITI_IDENTIFIER THEN ISNULL(TACT.CitiAccount,'') ELSE ISNULL(NULL,'') END,
+			TACT.TripartyRepo,
+			TACT.IsFICCMatched,
+			TACT.ManualSettle,		
+			CASE WHEN TACT.FedStatus = 1 THEN 'Settled'
+				 WHEN TACT.FedStatus = 2 THEN 'Failed' 
+				 WHEN TACT.FedStatus = 3 THEN 'Cancelled' 
+				 ELSE CASE WHEN @Identifier = @EUROCLEAR_IDENTIFIER AND TACT.TOE IN (@TOE_CONFIRM_SETTLEMENT_DATE, @TOE_RETURN_LOAN_OR_BORROW) THEN 'Settled'
+						   ELSE 'Open'
+					  END
+			END,
+			TACT.TradeDate, 
+			TACT.SettlementDate, 
+			TACT.MaturityDate, 
+			TACT.IssueDate,		
+			TACT.Notes,
+			TACT.TxnSeqNbr,
+			CASE WHEN TACT.SwitchStatus = 'N/A' THEN 'N/A' 
+							   ELSE TACT.SwiftStatus END,
+			TACT.SwitchStatus,		
+			TACT.BGNREF,
+			TACT.SwiftMsgId,
+			TACT.TxnType,
+			TACT.ClientFICCID,
+			TACT.TripartyRepoBankName,		
+			CASE WHEN ISNULL(TACT.EqlEquiLendID,0) = 0 THEN 0 
+				 ELSE 1 
+				 END, 
+			TACT.Mnemonic,
+			TACT.RRLinkRefNbr,
+			TACT.TOE,
+			TACT.LoanType,
+			TACT.LoanStatus,
+			TACT.DEAG_REAG_Option, 
+			TACT.DEAG_REAG_PartyVal, 
+			TACT.DEAG_REAG_SafeAcct, 
+			TACT.SELL_BUYR_Option, 
+			TACT.SELL_BUYR_PartyVal, 
+			TACT.SELL_BUYR_SafeAcct, 
+			TACT.PSET_Option, 
+			TACT.PSET_PartyVal,
+			TACT.FIAC_SafekeepingAcct,
+			TACT.ProductId,
+			TACT.PrincipalShortName ,  
+			TACT.ProductName,  
+			TACT.ProductLine,  
+			TACT.ProductAcctGrpId,
+			TACT.PrincipalRiskID,
+			TACT.PrincipalRisk,
+			TACT.CollCCYCode,
+			EuroclearAccount,
+			TACT.ClearAgentNbr,
+			CASE WHEN TACT.CancelSwitchStatus = 'N/A' THEN 'N/A' 
+				 ELSE TACT.CancelSwitchSwiftStatus END,
+			CASE WHEN TACT.MT530SwitchStatus = 'N/A' THEN 'N/A' 
+				 ELSE TACT.MT530SwiftStatus END,		
+			TACT.CancelSwitchStatus,
+			TACT.MT530SwitchStatus,
+			CASE WHEN TACT.EuroclearStatus = 0 THEN 'Open'
+				 WHEN TACT.EuroclearStatus = 1 THEN 'Settled'
+				 WHEN TACT.EuroclearStatus = 2 THEN 'Failed'
+				 WHEN TACT.EuroclearStatus = 3 THEN 'Cancelled' 
+				 WHEN TACT.Toe IN (@TOE_CANCELLED_LOAN_OR_BORROW,@TOE_CANCELLED_PENDING_RETURN_LOAN_OR_BORROW) THEN 'Cancelled'			 
+				 WHEN TACT.Toe IN (@TOE_CONFIRM_SETTLEMENT_DATE, @TOE_RETURN_LOAN_OR_BORROW) THEN 'Settled' 
+				 ELSE 'Open'				    
+			END
+	END
+
+	TRUNCATE TABLE #TMP_BROKER_GROUP
+	TRUNCATE TABLE #TMP_BROKER 
+
+	DROP TABLE #TMP_ACTIVITY_LOAN
+	DROP TABLE #TMP_ACTIVITY_COLL
+
+	SET NOCOUNT OFF
+END
+
