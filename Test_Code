@@ -1,119 +1,69 @@
-
-CREATE OR ALTER PROCEDURE dbo.p_AutoMarkAsSettled_EuroclearLoans
+CREATE PROCEDURE dbo.p_AutoMarkAsSettled_EuroclearLoans
 AS
 BEGIN
-    SET NOCOUNT ON;
+	SET NOCOUNT ON;
+	
+	DECLARE 
+		@BatchRunDate DATETIME,
+		@ModifiedBy VARCHAR(20), 
+		@EUROCLEAR_IDENTIFIER INT = 2, 
+		@G1_STATUS_SETTLED VARCHAR(20),
+		@Txnlist VARCHAR(MAX)
 
-    DECLARE
-        @BatchRunDate DATETIME,
-        @ModifiedDate DATETIME,
-        @ModifiedBy VARCHAR(20),
-        @EUROCLEAR_IDENTIFIER INT = 2,
-        @G1_STATUS_SETTLED VARCHAR(20);
+	SELECT 
+		@BatchRunDate = CurrentBatchDate 
+	FROM 
+		GLOBALONE.dbo.vw_G1_System
+	
+	SET @ModifiedBy = 'SYSTEM' 
+	SET @G1_STATUS_SETTLED = 'Settled'
+	
+/*-------------------------------Insert data into temp table #TMP_OPERATION_SHEET if not exists -----------------------------------------------------------------------------*/
+	IF OBJECT_ID('tempdb..#TMP_OPERATION_SHEET') IS NULL 
+	BEGIN
+		SELECT * 
+		INTO 
+			#TMP_OPERATION_SHEET
+		FROM 
+			LAVA.dbo.f_CreateOperationSheetSchema()
 
-    SELECT
-        @BatchRunDate = CurrentBatchDate
-    FROM
-        GLOBALONE.dbo.vw_G1_System;
+		EXEC p_GetOperationSheet @BatchRunDate = @BatchRunDate, @Identifier = @EUROCLEAR_IDENTIFIER
+	END
+	
+	--Prepare XML for G1 settled trades
+	SELECT @Txnlist = 
+	(
+		SELECT DISTINCT
+			BGNREF AS [FieldName/@BGNREF],
+			AcctNbr AS [FieldName/@AcctNbr],
+			AcctGrpID AS [FieldName/@AcctGrpID],
+			ISNULL(ClientFICCID,'') AS [FieldName/@ClientFICCID],
+			TripartyRepoBankName AS [FieldName/@TripartyRepoBankName],
+			TripartyRepo AS [FieldName/@IsTriparty],
+			IsFICCMatched AS [FieldName/@IsFICC],
+			SecCode AS [FieldName/@SecCode],
+			SettlementDate AS [FieldName/@SettlementDate],
+			TradeType AS [FieldName/@TradeType],
+			'' AS [FieldName/@CitiAccount],
+			'' AS [FieldName/@SwiftMsgID],
+			'' AS [FieldName/@FEDStatus],
+			Notes AS [FieldName/@Notes],
+			EuroclearAccount AS [FieldName/@EuroclearAccount],
+			'1' AS [FieldName/@EuroclearStatus]
+		FROM
+			#TMP_OPERATION_SHEET
+		WHERE
+			G1Status = @G1_STATUS_SETTLED
 
-    SET @ModifiedDate = GETDATE();
-    SET @ModifiedBy = 'SYSTEM';
-    SET @G1_STATUS_SETTLED = 'Settled';
-
-
-    /* Create and populate Operation Sheet */
-
-    IF OBJECT_ID('tempdb..#TMP_OPERATION_SHEET') IS NULL
-    BEGIN
-        SELECT *
-        INTO #TMP_OPERATION_SHEET
-        FROM LAVA.dbo.f_CreateOperationSheetSchema();
-
-        EXEC LAVA.dbo.p_GetoperationSheet
-            @BatchRunDate = @BatchRunDate,
-            @Identifier = @EUROCLEAR_IDENTIFIER;
-    END;
-
-
-    /* Insert new G1 settled records */
-
-    INSERT INTO LAVA.dbo.SettlementStatus
-    (
-        AsOfDate,
-        BGNREF,
-        AcctNbr,
-        AcctGrpID,
-        ClientFICCID,
-        TripartyRepoBankName,
-        SecCode,
-        SettlementDate,
-        CitiAccount,
-        FEDStatus,
-        Notes,
-        TransactionID,
-        DateMarkedAsFailed,
-        ModifiedBy,
-        ModifiedDate,
-        EuroclearAccount,
-        EuroclearSwitchStatus,
-        EuroclearStatus
-    )
-    SELECT
-        @BatchRunDate,
-        TOPS.BGNREF,
-        TOPS.AcctNbr,
-        TOPS.AcctGrpID,
-        TOPS.ClientFICCID,
-        TOPS.TripartyRepoBankName,
-        TOPS.SecCode,
-        TOPS.SettlementDate,
-        NULL,
-        0,
-        TOPS.Notes,
-        NULL,
-        NULL,
-        @ModifiedBy,
-        @ModifiedDate,
-        TOPS.EuroclearAccount,
-        NULL,
-        1
-    FROM
-        #TMP_OPERATION_SHEET TOPS
-    WHERE
-        TOPS.G1Status = @G1_STATUS_SETTLED
-        AND NOT EXISTS
-        (
-            SELECT 1
-            FROM LAVA.dbo.SettlementStatus TSET
-            WHERE
-                TSET.AsOfDate = @BatchRunDate
-                AND TSET.BGNREF = TOPS.BGNREF
-                AND TSET.SecCode = TOPS.SecCode
-                AND TSET.SettlementDate = TOPS.SettlementDate
-                AND ISNULL(TSET.EuroclearAccount, '') =
-                    ISNULL(TOPS.EuroclearAccount, '')
-        );
-
-
-    /* Update existing G1 settled records if still OPEN */
-
-    UPDATE TSET
-    SET
-        TSET.EuroclearStatus = 1,
-        TSET.ModifiedBy = @ModifiedBy,
-        TSET.ModifiedDate = @ModifiedDate
-    FROM
-        LAVA.dbo.SettlementStatus TSET
-    INNER JOIN
-        #TMP_OPERATION_SHEET TOPS
-        ON TSET.AsOfDate = @BatchRunDate
-        AND TSET.BGNREF = TOPS.BGNREF
-        AND TSET.SecCode = TOPS.SecCode
-        AND TSET.SettlementDate = TOPS.SettlementDate
-        AND ISNULL(TSET.EuroclearAccount, '') =
-            ISNULL(TOPS.EuroclearAccount, '')
-    WHERE
-        TOPS.G1Status = @G1_STATUS_SETTLED
-        AND TSET.EuroclearStatus = 0;
-
+		FOR XML PATH(''), ROOT('Txnlist')
+	)							
+	
+	--Save data in dbo.SettlementStatus
+	exec p_SaveData_OperationsDashboard 
+		@Identifier = '',
+		@BatchDate = @BatchRunDate,
+		@Txnlist = @Txnlist,
+		@ModifiedBy = @ModifiedBy,
+		@DashboardIdentifier = @EUROCLEAR_IDENTIFIER
+		
 END
