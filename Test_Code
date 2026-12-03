@@ -67,3 +67,12 @@ BEGIN
 		@DashboardIdentifier = @EUROCLEAR_IDENTIFIER
 		
 END
+
+
+
+
+
+
+
+
+<Txnlist><FieldName BGNREF="4219208" AcctNbr="100123074" AcctGrpID="3" ClientFICCID="" TripartyRepoBankName="" IsTriparty="N" IsFICC="N" SecCode="BE0000333428" SettlementDate="2026-11-27T00:00:00" TradeType="Securities Lending" CitiAccount="" SwiftMsgID="" FEDStatus="" Notes="" EuroclearAccount="99232" EuroclearStatus="1"/><FieldName BGNREF="4219209" AcctNbr="100123074" AcctGrpID="3" ClientFICCID="" TripartyRepoBankName="" IsTriparty="N" IsFICC="N" SecCode="BE0000333428" SettlementDate="2026-11-27T00:00:00" TradeType="Securities Lending" CitiAccount="" SwiftMsgID="" FEDStatus="" Notes="" EuroclearAccount="99232" EuroclearStatus="1"/><FieldName BGNREF="4219213" AcctNbr="100040542" AcctGrpID="3" ClientFICCID="" TripartyRepoBankName="" IsTriparty="N" IsFICC="N" SecCode="BE0000333428" SettlementDate="2026-11-27T00:00:00" TradeType="Securities Lending" CitiAccount="" SwiftMsgID="" FEDStatus="" Notes="" EuroclearAccount="99232" EuroclearStatus="1"/><FieldName BGNREF="4219213" AcctNbr="100123074" AcctGrpID="3" ClientFICCID="" TripartyRepoBankName="" IsTriparty="N" IsFICC="N" SecCode="BE0000333428" SettlementDate="2026-11-27T00:00:00" TradeType="Securities Lending" CitiAccount="" SwiftMsgID="" FEDStatus="" Notes="" EuroclearAccount="99232" EuroclearStatus="1"/><FieldName BGNREF="4219214" AcctNbr="100123074" AcctGrpID="3" ClientFICCID="" TripartyRepoBankName="" IsTriparty="N" IsFICC="N" SecCode="BE0000333428" SettlementDate="2026-11-27T00:00:00" TradeType="Securities Lending" CitiAccount="" SwiftMsgID="" FEDStatus="" EuroclearAccount="99232" EuroclearStatus="1"/></Txnlist>
