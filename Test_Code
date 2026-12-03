@@ -3,31 +3,25 @@ CREATE OR ALTER PROCEDURE dbo.p_AutoMarkAsSettled_EuroclearLoans
 AS
 BEGIN
     SET NOCOUNT ON;
-    SET XACT_ABORT ON;
 
     DECLARE
         @BatchRunDate DATETIME,
         @ModifiedDate DATETIME,
-        @ModifiedBy VARCHAR(20) = 'SYSTEM',
+        @ModifiedBy VARCHAR(20),
         @EUROCLEAR_IDENTIFIER INT = 2,
-        @G1_STATUS_SETTLED VARCHAR(20) = 'Settled';
+        @G1_STATUS_SETTLED VARCHAR(20);
 
     SELECT
         @BatchRunDate = CurrentBatchDate
     FROM
         GLOBALONE.dbo.vw_G1_System;
 
-    IF @BatchRunDate IS NULL
-    BEGIN
-        THROW 51001, 'Unable to retrieve the Global One batch date.', 1;
-    END;
-
     SET @ModifiedDate = GETDATE();
+    SET @ModifiedBy = 'SYSTEM';
+    SET @G1_STATUS_SETTLED = 'Settled';
 
 
-    /*--------------------------------------------------------------
-      1. Populate Operation Sheet if it does not already exist
-    --------------------------------------------------------------*/
+    /* Create and populate Operation Sheet */
 
     IF OBJECT_ID('tempdb..#TMP_OPERATION_SHEET') IS NULL
     BEGIN
@@ -41,272 +35,85 @@ BEGIN
     END;
 
 
-    /*--------------------------------------------------------------
-      2. Stage G1 settled records
-    --------------------------------------------------------------*/
+    /* Insert new G1 settled records */
 
+    INSERT INTO LAVA.dbo.SettlementStatus
+    (
+        AsOfDate,
+        BGNREF,
+        AcctNbr,
+        AcctGrpID,
+        ClientFICCID,
+        TripartyRepoBankName,
+        SecCode,
+        SettlementDate,
+        CitiAccount,
+        FEDStatus,
+        Notes,
+        TransactionID,
+        DateMarkedAsFailed,
+        ModifiedBy,
+        ModifiedDate,
+        EuroclearAccount,
+        EuroclearSwitchStatus,
+        EuroclearStatus
+    )
     SELECT
-        IDENTITY(INT, 1, 1) AS SourceID,
-        S.*
-    INTO #G1_SETTLED
+        @BatchRunDate,
+        TOPS.BGNREF,
+        TOPS.AcctNbr,
+        TOPS.AcctGrpID,
+        TOPS.ClientFICCID,
+        TOPS.TripartyRepoBankName,
+        TOPS.SecCode,
+        TOPS.SettlementDate,
+        NULL,
+        0,
+        TOPS.Notes,
+        NULL,
+        NULL,
+        @ModifiedBy,
+        @ModifiedDate,
+        TOPS.EuroclearAccount,
+        NULL,
+        1
     FROM
-    (
-        SELECT DISTINCT
-            TOPS.BGNREF,
-            TOPS.AcctNbr,
-            TOPS.AcctGrpID,
-            TOPS.SecCode,
-            TOPS.SettlementDate,
-            TOPS.EuroclearAccount,
-            TOPS.TradeType,
-            TOPS.Notes
-        FROM
-            #TMP_OPERATION_SHEET TOPS
-        WHERE
-            TOPS.G1Status = @G1_STATUS_SETTLED
-    ) S;
-
-
-    /* BGNREF is required for this procedure's record identification. */
-
-    IF EXISTS
-    (
-        SELECT 1
-        FROM #G1_SETTLED
-        WHERE NULLIF(LTRIM(RTRIM(BGNREF)), '') IS NULL
-    )
-    BEGIN
-        THROW 51002, 'A G1 settled record has a missing BGNREF.', 1;
-    END;
-
-
-    IF EXISTS
-    (
-        SELECT 1
-        FROM #G1_SETTLED
-        WHERE TradeType IS NULL
-    )
-    BEGIN
-        THROW 51003, 'TradeType is missing for a G1 settled record.', 1;
-    END;
-
-
-    /*--------------------------------------------------------------
-      3. Process existing and new records
-    --------------------------------------------------------------*/
-
-    BEGIN TRY
-
-        BEGIN TRANSACTION;
-
-
-        /*----------------------------------------------------------
-          3A. Identify existing SettlementStatus records.
-
-          Common matching columns:
-              AsOfDate
-              SecCode
-              SettlementDate
-              BGNREF
-              EuroclearAccount
-
-          Additional matching:
-              Non-Securities Lending:
-                  AcctNbr
-
-              Securities Lending:
-                  AcctNbr
-                  AcctGrpID
-
-          Special handling:
-              If incoming AcctNbr is NULL/blank, allow matching
-              against an existing populated AcctNbr.
-
-              This fallback is intentional and requires a unique
-              existing match.
-        ----------------------------------------------------------*/
-
-        SELECT DISTINCT
-            S.SourceID,
-            TSET.HeaderID
-        INTO #MATCHED
-        FROM
-            #G1_SETTLED S
-        INNER JOIN
-            LAVA.dbo.SettlementStatus TSET
-                WITH (UPDLOCK, HOLDLOCK)
-        ON
-            TSET.AsOfDate = @BatchRunDate
-            AND TSET.SecCode = S.SecCode
-            AND TSET.SettlementDate = S.SettlementDate
-            AND TSET.BGNREF = S.BGNREF
-            AND ISNULL(TSET.EuroclearAccount, '') =
-                ISNULL(S.EuroclearAccount, '')
-
-            AND
-            (
-                /* Incoming AcctNbr is missing:
-                   use the remaining business-key columns. */
-                NULLIF(LTRIM(RTRIM(S.AcctNbr)), '') IS NULL
-
-                OR
-
-                /* Securities Lending */
-                (
-                    S.TradeType = 'Securities Lending'
-                    AND ISNULL(TSET.AcctNbr, '') =
-                        ISNULL(S.AcctNbr, '')
-                )
-
-                OR
-
-                /* Other transaction types */
-                (
-                    S.TradeType <> 'Securities Lending'
-                    AND TSET.AcctNbr = S.AcctNbr
-                )
-            )
-
-            AND
-            (
-                /* AcctGrpID is required only for Securities Lending */
-                S.TradeType <> 'Securities Lending'
-                OR TSET.AcctGrpID = S.AcctGrpID
-            );
-
-
-        /*----------------------------------------------------------
-          3B. Prevent an ambiguous NULL AcctNbr match.
-
-          If one incoming record matches multiple existing records,
-          stop instead of updating multiple unrelated loans.
-        ----------------------------------------------------------*/
-
-        IF EXISTS
-        (
-            SELECT
-                SourceID
-            FROM
-                #MATCHED
-            GROUP BY
-                SourceID
-            HAVING
-                COUNT(DISTINCT HeaderID) > 1
-        )
-        BEGIN
-            THROW 51004,
-                'An incoming G1 settled record matches multiple SettlementStatus records. Manual investigation is required.',
-                1;
-        END;
-
-
-        /*----------------------------------------------------------
-          3C. Update existing records that are still OPEN.
-
-          Only EuroclearStatus and audit columns are modified.
-        ----------------------------------------------------------*/
-
-        UPDATE TSET
-        SET
-            TSET.EuroclearStatus = 1,
-            TSET.ModifiedBy = @ModifiedBy,
-            TSET.ModifiedDate = @ModifiedDate
-        FROM
-            LAVA.dbo.SettlementStatus TSET
-        INNER JOIN
-        (
-            SELECT DISTINCT HeaderID
-            FROM #MATCHED
-        ) MATCHED
-            ON TSET.HeaderID = MATCHED.HeaderID
-        WHERE
-            TSET.EuroclearStatus = 0;
-
-
-        /*----------------------------------------------------------
-          3D. Insert records that do not already exist.
-
-          AcctNbr:
-              Retain the incoming value for Dashboard 2.
-
-          AcctGrpID:
-              Populate only for Securities Lending.
-              Otherwise insert NULL.
-
-          EuroclearStatus:
-              New G1 settled records are inserted as settled (1).
-        ----------------------------------------------------------*/
-
-        INSERT INTO LAVA.dbo.SettlementStatus
-        (
-            AsOfDate,
-            BGNREF,
-            AcctNbr,
-            AcctGrpID,
-            ClientFICCID,
-            TripartyRepoBankName,
-            SecCode,
-            SettlementDate,
-            CitiAccount,
-            FEDStatus,
-            Notes,
-            TransactionID,
-            DateMarkedAsFailed,
-            ModifiedBy,
-            ModifiedDate,
-            EuroclearAccount,
-            EuroclearSwitchStatus,
-            EuroclearStatus
-        )
-        SELECT
-            @BatchRunDate,
-            S.BGNREF,
-            S.AcctNbr,
-
-            CASE
-                WHEN S.TradeType = 'Securities Lending'
-                THEN S.AcctGrpID
-                ELSE NULL
-            END,
-
-            NULL,                       -- ClientFICCID
-            NULL,                       -- TripartyRepoBankName
-            S.SecCode,
-            S.SettlementDate,
-            NULL,                       -- CitiAccount
-            0,                          -- FEDStatus
-            S.Notes,
-            NULL,                       -- TransactionID
-            NULL,                       -- DateMarkedAsFailed
-            @ModifiedBy,
-            @ModifiedDate,
-            NULLIF(S.EuroclearAccount, ''),
-            NULL,                       -- EuroclearSwitchStatus
-            1                           -- EuroclearStatus
-
-        FROM
-            #G1_SETTLED S
-        WHERE NOT EXISTS
+        #TMP_OPERATION_SHEET TOPS
+    WHERE
+        TOPS.G1Status = @G1_STATUS_SETTLED
+        AND NOT EXISTS
         (
             SELECT 1
-            FROM #MATCHED MATCHED
-            WHERE MATCHED.SourceID = S.SourceID
+            FROM LAVA.dbo.SettlementStatus TSET
+            WHERE
+                TSET.AsOfDate = @BatchRunDate
+                AND TSET.BGNREF = TOPS.BGNREF
+                AND TSET.SecCode = TOPS.SecCode
+                AND TSET.SettlementDate = TOPS.SettlementDate
+                AND ISNULL(TSET.EuroclearAccount, '') =
+                    ISNULL(TOPS.EuroclearAccount, '')
         );
 
 
-        COMMIT TRANSACTION;
+    /* Update existing G1 settled records if still OPEN */
 
-    END TRY
+    UPDATE TSET
+    SET
+        TSET.EuroclearStatus = 1,
+        TSET.ModifiedBy = @ModifiedBy,
+        TSET.ModifiedDate = @ModifiedDate
+    FROM
+        LAVA.dbo.SettlementStatus TSET
+    INNER JOIN
+        #TMP_OPERATION_SHEET TOPS
+        ON TSET.AsOfDate = @BatchRunDate
+        AND TSET.BGNREF = TOPS.BGNREF
+        AND TSET.SecCode = TOPS.SecCode
+        AND TSET.SettlementDate = TOPS.SettlementDate
+        AND ISNULL(TSET.EuroclearAccount, '') =
+            ISNULL(TOPS.EuroclearAccount, '')
+    WHERE
+        TOPS.G1Status = @G1_STATUS_SETTLED
+        AND TSET.EuroclearStatus = 0;
 
-    BEGIN CATCH
-
-        IF XACT_STATE() <> 0
-        BEGIN
-            ROLLBACK TRANSACTION;
-        END;
-
-        THROW;
-
-    END CATCH;
-
-END;
+END
